@@ -7,5 +7,6 @@ export const routes: Routes = [
   { path: 'chat', loadComponent: () => import('./pages/chat').then((m) => m.ChatPage), title: 'Assistant' },
   { path: 'usage', loadComponent: () => import('./pages/usage').then((m) => m.UsagePage), title: 'Cost' },
   { path: 'resumes', loadComponent: () => import('./pages/resumes').then((m) => m.ResumesPage), title: 'Resumes' },
+  { path: 'login', loadComponent: () => import('./pages/login').then((m) => m.LoginPage), title: 'Sign in' },
   { path: '**', redirectTo: 'triage' },
 ];

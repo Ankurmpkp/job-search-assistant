@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+**/.angular
+**/__pycache__
+**/*.db
+.env
+.git
+docs

@@ -34,6 +34,17 @@ class Settings(BaseSettings):
     chat_history_turns: int = 6
     cors_origins: str = "http://localhost:4200,http://localhost:8080"
 
+    # MCP connector for Claude apps. Disabled unless set. The token is part of the URL
+    # (/mcp/<token>/), so use a long random value: python -c "import secrets; print(secrets.token_urlsafe(32))"
+    mcp_token: str = ""
+
+    # Protects the REST API (and the web UI that uses it). Required whenever the app is
+    # reachable from the internet (tunnel or hosting). Empty = open, for local use only.
+    api_token: str = ""
+
+    # Built Angular app to serve from the API (single-container deploys). Unset = API only.
+    static_dir: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

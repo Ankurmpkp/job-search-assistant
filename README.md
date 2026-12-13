@@ -15,6 +15,7 @@ A personal assistant for a job search: it triages job postings against your resu
 | **Fabrication check** | Flags any tailored bullet or letter that adds a number or a skill not on your resume, or points at a bullet that does not exist. | None (plain code). |
 | **Tracker** | Applications with a stage machine (saved → applied → screening → interview → offer / rejected / withdrawn), full history, and automatic follow-up dates per stage. | None. |
 | **Assistant chat** | Job-search questions with your pipeline as context. Declines anything off-topic. | "What's due" and "pipeline status" are answered by code. Off-topic gate is keyword rules first, a tiny classifier only when unclear. Answers use the small model. |
+| **claude.ai connector** | An MCP server inside the API exposes triage, fit, relevant bullets, the fabrication check and the tracker as tools, so Claude in claude.ai (or any MCP client) can use the app directly. | None: the tools return data and Claude in the client does the reading and writing on your plan, so connector use costs no API credits. |
 | **Cost dashboard** | Today's spend against the cap, 7-day history, spend and cache hits per feature and per model, money saved by caching. | None. |
 
 ![Tracker](docs/screenshots/tracker.png)
@@ -68,6 +69,23 @@ Set `LLM_BACKEND` in `.env`:
   ```
 - `fake` — deterministic offline responses with estimated token counts. Used by the tests.
 
+## Use it from claude.ai (MCP connector)
+
+The backend serves an MCP endpoint at `/mcp/<MCP_TOKEN>/` (streamable HTTP) when `MCP_TOKEN` is set. Its 14 tools never call a model, so when you use the app through claude.ai, the thinking runs on your Claude plan instead of API credits.
+
+1. Put a long random `MCP_TOKEN` and `API_TOKEN` in `.env` (see `.env.example`). The tunnel makes the whole app public: `API_TOKEN` locks the web UI and REST API (the UI asks for it once), and the token in the MCP URL protects the connector, so keep that URL private.
+2. Start the stack with a Cloudflare quick tunnel:
+   ```bash
+   docker compose --profile connector up -d --build
+   docker compose logs tunnel | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com'
+   ```
+3. In claude.ai: **Settings → Connectors → Add custom connector**, URL `https://<tunnel-host>/mcp/<MCP_TOKEN>/`. The same tunnel host also serves the web UI.
+4. Ask things like "triage this posting", "which resume fits better?", "tailor my bullets for job 3 and check them", "what follow-ups are due?", "move Globex to interview".
+
+The connector works while the stack and tunnel are running, and a quick-tunnel URL changes on each restart. For an always-available URL, deploy the single-container image: see [docs/DEPLOY.md](docs/DEPLOY.md) (Google Cloud Run + Neon, which fits their free tiers, or Railway).
+
+Tools: `list_resumes`, `get_resume`, `triage_job`, `save_job_details`, `get_fit`, `list_jobs`, `get_relevant_bullets`, `check_tailored_text`, `list_applications`, `pipeline_summary`, `due_followups`, `add_application`, `move_application`, `snooze_followup`.
+
 ## Layout
 
 ```
@@ -75,6 +93,7 @@ backend/
   app/llm/        client.py (cache, routing, budget, logging) · backends.py (api, cli, fake) · pricing.py
   app/services/   triage · tailor · tracker · chat · usage · resume parsing · skills vocabulary
   app/main.py     REST API
+  app/mcp_server.py  MCP tools for the claude.ai connector
   alembic/        migrations
   tests/          pytest (SQLite locally, SQLite + Postgres in CI)
 frontend/src/app/ Angular pages: triage, tracker, assistant, cost, resumes

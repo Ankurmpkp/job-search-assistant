@@ -38,5 +38,15 @@ services:
     ports:
       - "8080:80"
 
+  # Optional: public https URL for the claude.ai connector.
+  #   docker compose --profile connector up -d
+  #   docker compose logs tunnel | grep trycloudflare.com
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["connector"]
+    command: tunnel --no-autoupdate --url http://web:80
+    depends_on:
+      - web
+
 volumes:
   pgdata:

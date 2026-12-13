@@ -60,6 +60,8 @@ jobs:
     needs: [backend, frontend]
     steps:
       - uses: actions/checkout@v4
+      - name: Single-container image builds
+        run: docker build -t job-search-assistant .
       - run: docker compose up -d --build --wait
       - name: Smoke test through nginx
         run: |

@@ -1,8 +1,9 @@
+import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,7 @@ from app import schemas
 from app.config import get_settings
 from app.db import Base, engine, get_db
 from app.llm import LLM, BudgetExceeded, LLMError, get_llm
+from app.mcp_server import mcp
 from app.models import Application, Generation, Job, Resume
 from app.services import chat as chat_svc
 from app.services import tailor as tailor_svc
@@ -17,20 +19,48 @@ from app.services import tracker, triage, usage
 from app.services.resume import upsert_resume
 
 
+MCP_TOKEN = get_settings().mcp_token
+if MCP_TOKEN and len(MCP_TOKEN) < 24:
+    raise RuntimeError("MCP_TOKEN must be at least 24 characters")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # Alembic owns the schema in Docker; this keeps a bare `uvicorn` run working too.
     Base.metadata.create_all(engine)
-    yield
+    if MCP_TOKEN:
+        async with mcp.session_manager.run():
+            yield
+    else:
+        yield
 
 
 app = FastAPI(title="Job Search Assistant", version="0.1.0", lifespan=lifespan)
+
+if MCP_TOKEN:
+    # Reachable through a tunnel under any hostname, so DNS-rebinding host checks are off;
+    # the unguessable token in the path is what protects it.
+    app.mount(f"/mcp/{MCP_TOKEN}", mcp.streamable_http_app(streamable_http_path="/", stateless_http=True,
+                                                           json_response=True, host="0.0.0.0"))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in get_settings().cors_origins.split(",") if o.strip()],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+API_TOKEN = get_settings().api_token
+
+
+@app.middleware("http")
+async def require_api_token(request: Request, call_next):
+    path = request.url.path
+    if API_TOKEN and path.startswith("/api/") and path != "/api/health" and request.method != "OPTIONS":
+        given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        if not secrets.compare_digest(given.encode(), API_TOKEN.encode()):
+            return JSONResponse(status_code=401, content={"detail": "missing or wrong API token"})
+    return await call_next(request)
 
 
 @app.exception_handler(BudgetExceeded)
@@ -46,7 +76,7 @@ async def _llm(_, exc: LLMError):
 @app.get("/api/health")
 def health():
     s = get_settings()
-    return {"status": "ok", "backend": s.llm_backend}
+    return {"status": "ok", "backend": s.llm_backend, "mcp": bool(s.mcp_token), "auth": bool(s.api_token)}
 
 
 # ---- resumes -------------------------------------------------------------
@@ -176,3 +206,21 @@ def chat(body: schemas.ChatIn, db: Session = Depends(get_db), llm: LLM = Depends
 @app.get("/api/usage")
 def get_usage(days: int = Query(7, ge=1, le=90), db: Session = Depends(get_db)):
     return usage.summary(db, days)
+
+
+# ---- single-container mode: serve the built UI ------------------------------
+
+_static = get_settings().static_dir
+if _static:
+    from pathlib import Path
+
+    _root = Path(_static).resolve()
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        if path.startswith(("api/", "mcp/")):
+            raise HTTPException(404)
+        f = (_root / path).resolve()
+        if path and f.is_file() and f.is_relative_to(_root):
+            return FileResponse(f)
+        return FileResponse(_root / "index.html")
