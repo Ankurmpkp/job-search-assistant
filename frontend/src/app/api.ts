@@ -1,0 +1,161 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+
+export interface Resume {
+  id: number;
+  name: string;
+  text: string;
+  skills: string[];
+  years_experience: number;
+  updated_at: string;
+  bullets: { id: number; section: string; text: string; skills: string[] }[];
+}
+
+export interface Job {
+  id: number;
+  url: string | null;
+  title: string;
+  company: string;
+  location: string;
+  seniority: string;
+  remote: boolean | null;
+  min_years: number | null;
+  must_have: string[];
+  nice_to_have: string[];
+  summary: string[];
+  extracted_by: string;
+  created_at: string;
+}
+
+export interface Fit {
+  resume: string;
+  score: number;
+  verdict: 'strong' | 'possible' | 'stretch';
+  matched: string[];
+  gaps: string[];
+  nice_matched: string[];
+  years_note: string;
+}
+
+export interface Triage {
+  job: Job;
+  cached: boolean;
+  notes: string[];
+  fit: { fits: Fit[]; recommended_resume: string | null; frontend_share: number };
+}
+
+export interface Generation {
+  id: number;
+  job_id: number;
+  kind: 'bullets' | 'cover_letter';
+  output: any;
+  warnings: string[];
+  created_at: string;
+}
+
+export interface TailorResult {
+  generation: Generation;
+  resume: string;
+  cost_usd: number;
+  cache_hit: boolean;
+  downgraded: boolean;
+}
+
+export const STAGES = ['saved', 'applied', 'screening', 'interview', 'offer', 'rejected', 'withdrawn'] as const;
+export type Stage = (typeof STAGES)[number];
+
+export interface Application {
+  id: number;
+  job_id: number | null;
+  company: string;
+  role: string;
+  stage: Stage;
+  resume_variant: string | null;
+  applied_on: string | null;
+  follow_up_on: string | null;
+  notes: string;
+  events: { from_stage: string | null; to_stage: string; note: string; created_at: string }[];
+}
+
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatReply {
+  reply: string;
+  route: 'command' | 'refused' | 'model';
+  gate: 'rules' | 'model' | 'none';
+  cost_usd: number;
+  model: string | null;
+}
+
+export interface UsageGroup {
+  key: string;
+  calls: number;
+  cache_hits: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  saved_usd: number;
+}
+
+export interface Usage {
+  budget: {
+    daily_usd: number;
+    spent_today_usd: number;
+    remaining_today_usd: number;
+    soft_limit_usd: number;
+    mode: 'normal' | 'economy' | 'blocked';
+  };
+  period_days: number;
+  total_usd: number;
+  saved_usd: number;
+  downgraded_calls: number;
+  per_day: { date: string; cost_usd: number; saved_usd: number; calls: number }[];
+  by_feature: UsageGroup[];
+  by_model: UsageGroup[];
+  backend: string;
+  models: { cheap: string; smart: string };
+}
+
+@Injectable({ providedIn: 'root' })
+export class Api {
+  private http = inject(HttpClient);
+  private base = '/api';
+
+  resumes() { return this.http.get<Resume[]>(`${this.base}/resumes`); }
+  saveResume(name: string, text: string) { return this.http.put<Resume>(`${this.base}/resumes`, { name, text }); }
+  deleteResume(name: string) { return this.http.delete<void>(`${this.base}/resumes/${encodeURIComponent(name)}`); }
+
+  triage(text: string, url: string | null, use_llm = true) {
+    return this.http.post<Triage>(`${this.base}/jobs/triage`, { text, url, use_llm });
+  }
+  jobs() { return this.http.get<Job[]>(`${this.base}/jobs`); }
+  job(id: number) { return this.http.get<Triage>(`${this.base}/jobs/${id}`); }
+  tailor(id: number, kind: 'bullets' | 'cover_letter', resume: string | null, regenerate = false) {
+    return this.http.post<TailorResult>(`${this.base}/jobs/${id}/tailor`, { kind, resume, regenerate });
+  }
+
+  applications() { return this.http.get<Application[]>(`${this.base}/applications`); }
+  due() { return this.http.get<Application[]>(`${this.base}/applications/due`); }
+  createApplication(body: Partial<Application>) { return this.http.post<Application>(`${this.base}/applications`, body); }
+  updateApplication(id: number, body: { stage?: string; note?: string; notes?: string; snooze_days?: number }) {
+    return this.http.patch<Application>(`${this.base}/applications/${id}`, body);
+  }
+  deleteApplication(id: number) { return this.http.delete<void>(`${this.base}/applications/${id}`); }
+
+  chat(message: string, history: ChatTurn[]) { return this.http.post<ChatReply>(`${this.base}/chat`, { message, history }); }
+  usage(days = 7) { return this.http.get<Usage>(`${this.base}/usage`, { params: { days } }); }
+}
+
+export function errorText(err: any): string {
+  return err?.error?.detail ? String(err.error.detail) : err?.message ?? 'Request failed';
+}
+
+export function usd(v: number): string {
+  if (v === 0) return '$0';
+  if (v < 0.01) return `$${v.toFixed(4)}`;
+  return `$${v.toFixed(2)}`;
+}

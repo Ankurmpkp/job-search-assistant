@@ -1,0 +1,11 @@
+<header class="top">
+  <span class="brand">Job Search Assistant</span>
+  <nav>
+    @for (l of links; track l.path) {
+      <a [routerLink]="l.path" routerLinkActive="active">{{ l.label }}</a>
+    }
+  </nav>
+</header>
+<main>
+  <router-outlet />
+</main>

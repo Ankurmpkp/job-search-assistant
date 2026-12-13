@@ -1,0 +1,20 @@
+Senior Backend Engineer
+Globex Payments - New York, NY (Hybrid)
+
+About the role
+You will design and build the APIs that move money for 2,000 merchants. You'll own services end to end, from schema design to on-call.
+
+Requirements
+- 5+ years of professional software engineering experience
+- Strong Python, with Django or FastAPI
+- PostgreSQL and data modelling
+- Experience with Kafka or another event streaming platform
+- Docker and Kubernetes in production
+- Solid understanding of REST APIs and microservices
+
+Nice to have
+- Go
+- Terraform
+- AWS
+
+Globex is an equal opportunity employer. We consider all applicants without regard to race, religion, color, national origin or veteran status.

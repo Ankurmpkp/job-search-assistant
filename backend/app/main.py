@@ -1,0 +1,178 @@
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import schemas
+from app.config import get_settings
+from app.db import Base, engine, get_db
+from app.llm import LLM, BudgetExceeded, LLMError, get_llm
+from app.models import Application, Generation, Job, Resume
+from app.services import chat as chat_svc
+from app.services import tailor as tailor_svc
+from app.services import tracker, triage, usage
+from app.services.resume import upsert_resume
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # Alembic owns the schema in Docker; this keeps a bare `uvicorn` run working too.
+    Base.metadata.create_all(engine)
+    yield
+
+
+app = FastAPI(title="Job Search Assistant", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in get_settings().cors_origins.split(",") if o.strip()],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.exception_handler(BudgetExceeded)
+async def _budget(_, exc: BudgetExceeded):
+    return JSONResponse(status_code=429, content={"detail": str(exc), "reason": "budget"})
+
+
+@app.exception_handler(LLMError)
+async def _llm(_, exc: LLMError):
+    return JSONResponse(status_code=502, content={"detail": str(exc), "reason": "llm"})
+
+
+@app.get("/api/health")
+def health():
+    s = get_settings()
+    return {"status": "ok", "backend": s.llm_backend}
+
+
+# ---- resumes -------------------------------------------------------------
+
+@app.get("/api/resumes", response_model=list[schemas.ResumeOut])
+def list_resumes(db: Session = Depends(get_db)):
+    return list(db.scalars(select(Resume).order_by(Resume.name)))
+
+
+@app.put("/api/resumes", response_model=schemas.ResumeOut)
+def put_resume(body: schemas.ResumeIn, db: Session = Depends(get_db)):
+    return upsert_resume(db, body.name.strip().lower(), body.text)
+
+
+@app.delete("/api/resumes/{name}", status_code=204)
+def delete_resume(name: str, db: Session = Depends(get_db)):
+    r = db.scalar(select(Resume).where(Resume.name == name))
+    if r is None:
+        raise HTTPException(404, "resume not found")
+    db.delete(r)
+    db.commit()
+
+
+# ---- jobs ----------------------------------------------------------------
+
+@app.post("/api/jobs/triage", response_model=schemas.TriageOut)
+def triage_job(body: schemas.TriageIn, db: Session = Depends(get_db), llm: LLM = Depends(get_llm)):
+    job, cached, notes = triage.triage(db, llm, body.text, body.url, body.use_llm)
+    return {"job": job, "cached": cached, "notes": notes, "fit": triage.score_job(db, job)}
+
+
+@app.get("/api/jobs", response_model=list[schemas.JobOut])
+def list_jobs(db: Session = Depends(get_db)):
+    return list(db.scalars(select(Job).order_by(Job.created_at.desc()).limit(200)))
+
+
+def _job(db: Session, job_id: int) -> Job:
+    job = db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(404, "job not found")
+    return job
+
+
+@app.get("/api/jobs/{job_id}", response_model=schemas.TriageOut)
+def get_job(job_id: int, db: Session = Depends(get_db)):
+    job = _job(db, job_id)
+    return {"job": job, "cached": True, "notes": [], "fit": triage.score_job(db, job)}
+
+
+@app.post("/api/jobs/{job_id}/tailor", response_model=schemas.TailorOut)
+def tailor_job(job_id: int, body: schemas.TailorIn, db: Session = Depends(get_db), llm: LLM = Depends(get_llm)):
+    job = _job(db, job_id)
+    name = body.resume or triage.score_job(db, job)["recommended_resume"]
+    resume = db.scalar(select(Resume).where(Resume.name == name)) if name else None
+    if resume is None:
+        raise HTTPException(400, "add a resume first")
+    gen, cost, hit, down = tailor_svc.tailor(db, llm, job, resume, body.kind, body.regenerate)
+    return {"generation": gen, "resume": resume.name, "cost_usd": cost, "cache_hit": hit, "downgraded": down}
+
+
+@app.get("/api/jobs/{job_id}/generations", response_model=list[schemas.GenerationOut])
+def list_generations(job_id: int, db: Session = Depends(get_db)):
+    return list(db.scalars(select(Generation).where(Generation.job_id == job_id).order_by(Generation.id.desc())))
+
+
+# ---- applications --------------------------------------------------------
+
+def _app(db: Session, app_id: int) -> Application:
+    a = db.get(Application, app_id)
+    if a is None:
+        raise HTTPException(404, "application not found")
+    return a
+
+
+@app.get("/api/applications", response_model=list[schemas.ApplicationOut])
+def list_applications(stage: str | None = None, db: Session = Depends(get_db)):
+    q = select(Application).order_by(Application.updated_at.desc())
+    if stage:
+        q = q.where(Application.stage == stage)
+    return list(db.scalars(q))
+
+
+@app.post("/api/applications", response_model=schemas.ApplicationOut, status_code=201)
+def create_application(body: schemas.ApplicationIn, db: Session = Depends(get_db)):
+    try:
+        return tracker.create(db, **body.model_dump())
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.patch("/api/applications/{app_id}", response_model=schemas.ApplicationOut)
+def update_application(app_id: int, body: schemas.ApplicationPatch, db: Session = Depends(get_db)):
+    a = _app(db, app_id)
+    try:
+        if body.stage:
+            a = tracker.move(db, a, body.stage, body.note)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    if body.snooze_days:
+        a = tracker.snooze(db, a, body.snooze_days)
+    if body.notes is not None:
+        a.notes = body.notes
+        db.commit()
+        db.refresh(a)
+    return a
+
+
+@app.delete("/api/applications/{app_id}", status_code=204)
+def delete_application(app_id: int, db: Session = Depends(get_db)):
+    db.delete(_app(db, app_id))
+    db.commit()
+
+
+@app.get("/api/applications/due", response_model=list[schemas.ApplicationOut])
+def due_applications(db: Session = Depends(get_db)):
+    return tracker.due(db)
+
+
+# ---- chat & usage --------------------------------------------------------
+
+@app.post("/api/chat", response_model=schemas.ChatOut)
+def chat(body: schemas.ChatIn, db: Session = Depends(get_db), llm: LLM = Depends(get_llm)):
+    r = chat_svc.chat(db, llm, body.message, [t.model_dump() for t in body.history])
+    return {"reply": r.reply, "route": r.route, "gate": r.gate, "cost_usd": r.cost_usd, "model": r.model}
+
+
+@app.get("/api/usage")
+def get_usage(days: int = Query(7, ge=1, le=90), db: Session = Depends(get_db)):
+    return usage.summary(db, days)

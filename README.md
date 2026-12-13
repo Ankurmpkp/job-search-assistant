@@ -1,0 +1,96 @@
+# Job Search Assistant
+
+A personal assistant for a job search: it triages job postings against your resumes, tailors bullets and cover letters, tracks applications and follow-ups, and answers job-search questions. It runs on the Claude API, with **cost as a first-class design goal**: every model call goes through one layer that caches, routes by difficulty, enforces a daily budget and records what each feature costs.
+
+**Stack:** Python 3.13 · FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL · Angular 22 (standalone, signals, zoneless) · Docker Compose · GitHub Actions
+
+![Triage](docs/screenshots/triage.png)
+
+## Features
+
+| Feature | What it does | Model use |
+|---|---|---|
+| **Job triage** | Paste a posting; get title, company, level, years, must-have and nice-to-have skills, then a fit score for each resume variant with matched skills and gaps, and a recommended variant (backend vs fullstack). | Rules extract skills, years, level and remote for free. One small-model call extracts title, company and the must-have split. A posting seen before is free. |
+| **Tailoring** | Rewrites the most relevant resume bullets for a role, or drafts a cover letter, using only facts from your resume. | Larger model, cached resume prefix, capped JSON output. |
+| **Fabrication check** | Flags any tailored bullet or letter that adds a number or a skill not on your resume, or points at a bullet that does not exist. | None (plain code). |
+| **Tracker** | Applications with a stage machine (saved → applied → screening → interview → offer / rejected / withdrawn), full history, and automatic follow-up dates per stage. | None. |
+| **Assistant chat** | Job-search questions with your pipeline as context. Declines anything off-topic. | "What's due" and "pipeline status" are answered by code. Off-topic gate is keyword rules first, a tiny classifier only when unclear. Answers use the small model. |
+| **Cost dashboard** | Today's spend against the cap, 7-day history, spend and cache hits per feature and per model, money saved by caching. | None. |
+
+![Tracker](docs/screenshots/tracker.png)
+
+## How it keeps model cost low
+
+All model calls go through [`app/llm/client.py`](backend/app/llm/client.py):
+
+1. **Deterministic code first.** Skill extraction (a vocabulary of ~60 skills with aliases), years, seniority, fit scoring, bullet selection, the tracker and follow-ups are plain Python and SQL.
+2. **Result cache.** Each request is hashed (feature, prompt, schema, history). An identical request is answered from Postgres at $0, even when the budget is exhausted. Postings are also de-duplicated by content hash.
+3. **Routing by difficulty.** `cheap` tier (Claude Haiku 5.5) for extraction, classification and chat; `smart` tier (Claude Sonnet 5.5, low effort) only for writing. Haiku runs with thinking off.
+4. **Prompt caching.** Each feature has a fixed system prompt marked as a cache breakpoint. For tailoring that prefix includes the whole resume, so later requests for other jobs read it at the cache price.
+5. **Small inputs.** Legal boilerplate is stripped from postings; tailoring sends the extracted job facts, not the posting; code picks the 6 most relevant bullets; chat keeps only the last 6 turns and a compact pipeline snapshot.
+6. **Capped, structured output.** Every call has a per-task `max_tokens` and a JSON schema.
+7. **Daily budget guard.** Before a call, its worst-case cost is checked against what is left today. Above 80% of the cap, `smart` work is downgraded to the cheap model; at the cap, model calls stop and triage falls back to rules-only extraction instead of failing.
+8. **Usage log.** Every call records tokens (input, cache read, cache write, output), dollars, and what it would have cost uncached.
+
+### Estimated cost
+
+Prices per million tokens (Dec 2026): Haiku 5.5 $0.10 in / $0.50 out; Sonnet 5.5 $2 in / $10 out / $0.10 cache read. The per-call figures below are estimates from typical token counts, not measurements. The dashboard shows real numbers once you run it with a key.
+
+| Call | Typical tokens | Est. cost |
+|---|---|---|
+| Triage extraction (Haiku) | 1.2K in, 0.3K out | $0.0003 |
+| Off-topic classifier (Haiku) | 0.15K in, 10 out | $0.00002 |
+| Chat answer (Haiku) | 0.8K in, 0.3K out | $0.0002 |
+| Tailor bullets (Sonnet) | 1.5K cached + 0.6K in, 0.9K out | $0.010 |
+| Cover letter (Sonnet) | 1.5K cached + 0.3K in, 0.45K out | $0.005 |
+
+A busy day (15 postings, 5 tailorings, 3 letters, 20 chats) is about **$0.08**, roughly $2 to $3 a month. The default cap is $0.25 a day.
+
+## Run it
+
+```bash
+cp .env.example .env          # set ANTHROPIC_API_KEY, or LLM_BACKEND=fake for an offline demo
+docker compose up -d --build
+docker compose exec api python -m app.seed   # optional: loads two sample resumes
+```
+
+UI: http://localhost:8080 · API docs: http://localhost:8000/docs
+
+### LLM backends
+
+Set `LLM_BACKEND` in `.env`:
+
+- `api` — Anthropic API key. Claude Max, Ultra and Team plans include monthly API credits that can be used here: claude.ai **Settings → Billing → API credits**, link a Claude Console organization, then create a key in the Console.
+- `cli` — the local `claude` CLI in print mode, signed in with your Claude plan, so usage counts against plan limits instead of an API key. Needs the CLI installed and logged in, so run the backend on your machine rather than in Docker:
+  ```bash
+  cd backend && pip install -e . && LLM_BACKEND=cli uvicorn app.main:app --reload
+  cd frontend && npm ci && npx ng serve     # http://localhost:4200, proxies /api
+  ```
+- `fake` — deterministic offline responses with estimated token counts. Used by the tests.
+
+## Layout
+
+```
+backend/
+  app/llm/        client.py (cache, routing, budget, logging) · backends.py (api, cli, fake) · pricing.py
+  app/services/   triage · tailor · tracker · chat · usage · resume parsing · skills vocabulary
+  app/main.py     REST API
+  alembic/        migrations
+  tests/          pytest (SQLite locally, SQLite + Postgres in CI)
+frontend/src/app/ Angular pages: triage, tracker, assistant, cost, resumes
+```
+
+## Tests
+
+```bash
+cd backend && pip install -e ".[dev]" && pytest
+cd frontend && npm ci && npx ng test --watch=false
+```
+
+CI runs the backend tests on SQLite and Postgres, checks that migrations match the models, runs the Angular tests and build, then brings up the full Compose stack and smoke-tests triage through nginx.
+
+## Roadmap (v2)
+
+- Inbox helper: sort recruiter email into interview / rejection / action needed and draft replies for approval.
+- Interview prep: likely questions and STAR stories built from resume bullets.
+- Daily brief through the Message Batches API (50% cheaper, runs overnight).
