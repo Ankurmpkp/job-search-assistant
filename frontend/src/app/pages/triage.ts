@@ -55,7 +55,7 @@ import { Api, Job, TailorResult, Triage, errorText, usd } from '../api';
         <div class="row">
           <button (click)="tailor('bullets')" [disabled]="tailoring() || !r.fit.fits.length">Tailor bullets</button>
           <button (click)="tailor('cover_letter')" [disabled]="tailoring() || !r.fit.fits.length">Cover letter</button>
-          <button class="ghost" (click)="track(r.job)" [disabled]="tracked()">{{ tracked() ? 'Tracked ✓' : 'Add to tracker' }}</button>
+          <a class="button ghost" routerLink="/agent" [queryParams]="{ job: r.job.id }">Hand to agent</a>
           @if (tailoring()) { <span class="muted">Writing…</span> }
         </div>
       </div>
@@ -116,8 +116,6 @@ export class TriagePage {
   result = signal<Triage | null>(null);
   gen = signal<TailorResult | null>(null);
   jobs = signal<Job[]>([]);
-  trackedIds = signal<Set<number>>(new Set());
-  tracked = computed(() => !!this.result() && this.trackedIds().has(this.result()!.job.id));
   cost = usd;
   /** ?job=ID opens a saved posting. */
   job = input<string>();
@@ -178,10 +176,5 @@ export class TriagePage {
     });
   }
 
-  track(job: Job) {
-    const r = this.result();
-    this.api
-      .createApplication({ company: job.company || 'Unknown', role: job.title || 'Role', job_id: job.id, resume_variant: r?.fit.recommended_resume ?? null })
-      .subscribe(() => this.trackedIds.update((s) => new Set(s).add(job.id)));
-  }
+
 }

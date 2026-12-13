@@ -143,13 +143,41 @@ def test_agent_auto_apply_then_sync_moves_to_applied(client, sample, fake, db, m
     assert run2["approval_url"] == "https://tsenta.example/approve/app-1"
     assert sent["job_url"] == "https://jobs.lever.co/globex/1" and sent["pdf"][:5] == b"%PDF-"
 
+    assert client.get("/api/applications?source=agent").json()[0]["id"] == run2["application_id"]
+    assert client.get("/api/applications?source=manual").json() == []
+
+    # Sync 1: Tsenta submitted it; its tracker row is not there yet.
     monkeypatch.setattr(tsenta, "application_status", lambda _db, _id: {
         "status": "COMPLETED", "label": "Submitted", "needs_action": False, "terminal": True, "message": "", "approval_url": None})
+    board = []
+    tool_calls = []
+
+    def fake_call(_db, tool, args=None):
+        tool_calls.append((tool, args))
+        if tool == "list-tracked-applications":
+            return {"rows": board}
+        if tool == "update-tracked-application":
+            return {"id": args["trackedApplicationId"], "status": args["status"]}
+        raise AssertionError(tool)
+
+    monkeypatch.setattr(tsenta, "call", fake_call)
     r = client.post("/api/tsenta/sync").json()
     assert r["checked"] == 1 and r["results"][0]["moved_to_applied"]
     db.expire_all()
     app = db.get(Application, run2["application_id"])
-    assert app.stage == "applied" and app.external["final"]
+    assert app.stage == "applied" and app.external["final"] and "tracked_id" not in app.external
+
+    # Sync 2: the row appears on Tsenta's board as INTERVIEWING -> we link it and move forward (applied -> interview).
+    board.append({"id": "tr-5", "applicationId": "app-1", "status": "INTERVIEWING", "companyName": "Globex"})
+    r = client.post("/api/tsenta/sync").json()
+    db.expire_all()
+    app = db.get(Application, run2["application_id"])
+    assert app.external["tracked_id"] == "tr-5" and app.stage == "interview", r
+
+    # Push: user marks it rejected here -> Tsenta tracker row updated.
+    client.patch(f"/api/applications/{app.id}", json={"stage": "rejected", "note": "no"})
+    assert tool_calls[-1] == ("update-tracked-application", {"trackedApplicationId": "tr-5", "status": "REJECTED"})
+    # Rejected rows are no longer synced.
     assert client.post("/api/tsenta/sync").json()["checked"] == 0
 
 
@@ -164,3 +192,27 @@ def test_auto_apply_refused_without_connection(client, sample, fake):
 def test_callback_is_open_but_state_checked(client):
     r = client.get("/api/tsenta/callback?code=x&state=bogus", follow_redirects=False)
     assert r.status_code in (302, 307) and "tsenta=error" in r.headers["location"]
+
+
+def test_follow_moves_only_forward_through_allowed_stages(db):
+    from app.services import tracker, tsenta_sync
+    a = tracker.create(db, company="X", role="Y", stage="saved")
+    assert tsenta_sync.follow(db, a, "offer", "t") and a.stage == "offer"
+    assert [e.to_stage for e in a.events][-3:] == ["applied", "interview", "offer"]
+    assert not tsenta_sync.follow(db, a, "applied", "t") and a.stage == "offer"
+
+
+def test_push_failure_never_blocks_the_change(client, db, monkeypatch):
+    from app.services import tracker
+    row = tracker.create(db, company="Acme", role="SWE", stage="applied", source="agent")
+    a = {"id": row.id}
+    row.external = {"service": "tsenta", "application_id": "z", "final": True, "tracked_id": "tr-1"}
+    db.commit()
+
+    def boom(_db, tool, args=None):
+        raise tsenta.TsentaError("Tsenta is down")
+
+    monkeypatch.setattr(tsenta, "call", boom)
+    r = client.patch(f"/api/applications/{a['id']}", json={"stage": "interview"})
+    assert r.status_code == 200 and r.json()["stage"] == "interview"
+    assert "Tsenta is down" in r.json()["external"]["sync_error"]

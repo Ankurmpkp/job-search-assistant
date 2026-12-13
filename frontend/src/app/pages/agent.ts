@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, input, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api, AgentRun, errorText, usd } from '../api';
 
@@ -98,9 +98,15 @@ export class AgentPage {
   history = signal<AgentRun[]>([]);
   usd = usd;
 
+  job = input<string>();  // /agent?job=ID from the Triage page runs the agent on that job
+
   constructor() {
     this.loadHistory();
-    this.api.tsentaStatus().subscribe((s) => this.tsentaConnected.set(s.connected));
+    this.api.tsentaStatus().subscribe((s) => {
+      this.tsentaConnected.set(s.connected);
+      const id = Number(untracked(this.job));
+      if (id) this.start({ job_id: id });
+    });
   }
 
   val(e: Event) { return (e.target as HTMLTextAreaElement).value; }
@@ -121,12 +127,16 @@ export class AgentPage {
 
   go() {
     if (!this.canRun()) return;
+    const text = this.text().trim();
+    const url = this.url().trim();
+    this.start({ url: url || undefined, text: text.length >= 50 ? text : undefined });
+  }
+
+  start(target: { url?: string; text?: string; job_id?: number }) {
     this.busy.set(true);
     this.error.set('');
     this.submitted.set(false);
-    const text = this.text().trim();
-    const url = this.url().trim();
-    this.api.agentRun({ url: url || undefined, text: text.length >= 50 ? text : undefined, allow_cover_letter: this.letters(),
+    this.api.agentRun({ ...target, allow_cover_letter: this.letters(),
       auto_apply: this.tsentaConnected() && this.autoApply() }).subscribe({
       next: (r) => { this.run.set(r); this.busy.set(false); this.loadHistory(); },
       error: (e) => { this.error.set(errorText(e)); this.busy.set(false); },

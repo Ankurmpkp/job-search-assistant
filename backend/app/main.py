@@ -1,4 +1,3 @@
-import json
 import secrets
 from contextlib import asynccontextmanager
 from urllib.parse import quote
@@ -19,7 +18,7 @@ from app.models import AgentRun, Application, Generation, Job, Resume
 from app.services import chat as chat_svc
 from app.services import tailor as tailor_svc
 from app.services import agent as agent_svc
-from app.services import resume_file, resume_pdf, tracker, triage, tsenta, usage
+from app.services import resume_file, resume_pdf, tracker, triage, tsenta, tsenta_sync, usage
 from app.services.resume import upsert_resume
 
 
@@ -221,36 +220,12 @@ def tsenta_disconnect(db: Session = Depends(get_db)):
 
 
 @app.post("/api/tsenta/sync")
-def tsenta_sync(db: Session = Depends(get_db)):
-    """Check every application waiting on Tsenta; move sent ones to Applied."""
-    out = []
-    pending = [a for a in db.scalars(select(Application)) if a.external and a.external.get("service") == "tsenta"
-               and a.external.get("application_id") and not a.external.get("final")]
-    for a in pending:
-        try:
-            st = tsenta.application_status(db, a.external["application_id"])
-        except tsenta.NotConnected as e:
-            raise HTTPException(409, str(e)) from e
-        except tsenta.TsentaError as e:
-            out.append({"id": a.id, "error": str(e)})
-            continue
-        ext = dict(a.external, status=st["label"] or st["status"], needs_action=st["needs_action"])
-        if st.get("approval_url"):
-            ext["approval_url"] = st["approval_url"]
-        moved = False
-        if tsenta.is_sent(st):
-            ext["final"] = True
-            if a.stage == "saved":
-                tracker.move(db, a, "applied", "Submitted by Tsenta")
-                moved = True
-        elif tsenta.is_failed(st):
-            ext["final"] = True
-            msg = st["message"] if isinstance(st["message"], str) else json.dumps(st["message"])
-            a.notes = (a.notes + "\n" if a.notes else "") + f"Tsenta: {st['label'] or st['status']}. {msg}".strip()
-        a.external = ext
-        db.commit()
-        out.append({"id": a.id, "status": ext["status"], "moved_to_applied": moved})
-    return {"checked": len(pending), "results": out}
+def tsenta_sync_all(db: Session = Depends(get_db)):
+    """Pull status for every application linked to Tsenta and move stages forward to match."""
+    try:
+        return tsenta_sync.sync_all(db)
+    except tsenta.NotConnected as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @app.get("/api/agent/runs", response_model=list[schemas.AgentRunOut])
@@ -273,19 +248,14 @@ def _app(db: Session, app_id: int) -> Application:
 
 
 @app.get("/api/applications", response_model=list[schemas.ApplicationOut])
-def list_applications(stage: str | None = None, db: Session = Depends(get_db)):
+def list_applications(stage: str | None = None, source: str | None = Query(None, pattern="^(manual|agent)$"),
+                      db: Session = Depends(get_db)):
     q = select(Application).order_by(Application.updated_at.desc())
     if stage:
         q = q.where(Application.stage == stage)
+    if source:
+        q = q.where(Application.source == source)
     return list(db.scalars(q))
-
-
-@app.post("/api/applications", response_model=schemas.ApplicationOut, status_code=201)
-def create_application(body: schemas.ApplicationIn, db: Session = Depends(get_db)):
-    try:
-        return tracker.create(db, **body.model_dump())
-    except ValueError as e:
-        raise HTTPException(422, str(e))
 
 
 @app.patch("/api/applications/{app_id}", response_model=schemas.ApplicationOut)
@@ -296,6 +266,8 @@ def update_application(app_id: int, body: schemas.ApplicationPatch, db: Session 
             a = tracker.move(db, a, body.stage, body.note)
     except ValueError as e:
         raise HTTPException(409, str(e))
+    if body.stage:
+        tsenta_sync.push_stage(db, a)  # mirror onto Tsenta's tracker; never blocks the change here
     if body.snooze_days:
         a = tracker.snooze(db, a, body.snooze_days)
     if body.notes is not None:

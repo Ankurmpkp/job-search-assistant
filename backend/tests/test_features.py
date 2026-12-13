@@ -88,10 +88,9 @@ def test_tracker_flow(db):
         pass
 
 
-def test_applications_api(client):
-    r = client.post("/api/applications", json={"company": "Initech", "role": "SWE", "stage": "applied"})
-    assert r.status_code == 201
-    app_id = r.json()["id"]
+def test_applications_api(client, db):
+    assert client.post("/api/applications", json={"company": "X", "role": "Y"}).status_code == 405  # agent-only
+    app_id = tracker.create(db, company="Initech", role="SWE", stage="applied", source="agent").id
     assert client.patch(f"/api/applications/{app_id}", json={"stage": "offer"}).status_code == 409
     r = client.patch(f"/api/applications/{app_id}", json={"stage": "interview", "note": "onsite"})
     assert r.json()["stage"] == "interview"
@@ -103,8 +102,8 @@ def test_gate_rules():
     assert chat_svc.gate_rules("hmm what do you think") is None
 
 
-def test_chat_routes(client, fake):
-    client.post("/api/applications", json={"company": "Initech", "role": "SWE", "stage": "applied"})
+def test_chat_routes(client, fake, db):
+    tracker.create(db, company="Initech", role="SWE", stage="applied", source="agent")
     r = client.post("/api/chat", json={"message": "pipeline status"}).json()
     assert r["route"] == "command" and "Initech" in r["reply"] and fake.calls == []
 

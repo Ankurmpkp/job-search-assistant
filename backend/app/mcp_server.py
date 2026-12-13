@@ -26,6 +26,7 @@ rewrite yourself using only facts from the resume, then check_tailored_text befo
 To prepare and apply from a link in one go: run_application_agent(url) -> if the verdict is apply or maybe,
 get_document_pdf(generations.bullets) (and get_cover_letter_text if a letter was written) -> hand the PDF to
 the apply service the user uses -> once they confirm it was submitted, move_application(application_id, "applied").
+Applications are only created by run_application_agent; there is no tool to add one by hand.
 Never invent experience. Dates are ISO (YYYY-MM-DD)."""
 
 mcp = MCPServer(name="job-search-assistant", instructions=INSTRUCTIONS)
@@ -200,15 +201,6 @@ def due_followups() -> list[dict]:
     """Applications whose follow-up date is today or earlier."""
     with SessionLocal() as db:
         return [_app_dict(a) for a in tracker.due(db, date.today())]
-
-
-@mcp.tool()
-def add_application(company: str, role: str, stage: str = "saved", job_id: int | None = None,
-                    resume_variant: str | None = None, notes: str = "") -> dict:
-    """Track a new application. Stages: saved, applied, screening, interview, offer, rejected, withdrawn."""
-    with SessionLocal() as db:
-        return _app_dict(tracker.create(db, company=company, role=role, stage=stage, job_id=job_id,
-                                        resume_variant=resume_variant, notes=notes))
 
 
 @mcp.tool()

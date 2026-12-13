@@ -41,11 +41,12 @@ def _follow_up(stage: str, today: date) -> date | None:
 
 
 def create(db: Session, *, company: str, role: str, stage: str = Stage.saved, job_id: int | None = None,
-           resume_variant: str | None = None, notes: str = "", today: date | None = None) -> Application:
+           resume_variant: str | None = None, notes: str = "", today: date | None = None,
+           source: str = "manual") -> Application:
     today = today or date.today()
     stage = Stage(stage).value
     app = Application(company=company, role=role, stage=stage, job_id=job_id, resume_variant=resume_variant,
-                      notes=notes, follow_up_on=_follow_up(stage, today),
+                      notes=notes, follow_up_on=_follow_up(stage, today), source=source,
                       applied_on=today if stage != Stage.saved else None)
     app.events.append(ApplicationEvent(from_stage=None, to_stage=stage, note="created"))
     db.add(app)

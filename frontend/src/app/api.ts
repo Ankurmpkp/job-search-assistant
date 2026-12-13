@@ -99,7 +99,11 @@ export interface Application {
   applied_on: string | null;
   follow_up_on: string | null;
   notes: string;
-  external?: { service: string; application_id: string; approval_url?: string; status?: string; final?: boolean } | null;
+  source?: 'manual' | 'agent';
+  external?: {
+    service: string; application_id: string; approval_url?: string; status?: string; final?: boolean;
+    failed?: boolean; tracked_id?: string; tracker_status?: string; sync_error?: string;
+  } | null;
   events: { from_stage: string | null; to_stage: string; note: string; created_at: string }[];
 }
 
@@ -162,7 +166,7 @@ export class Api {
   generationPdf(id: number) {
     return this.http.get(`${this.base}/generations/${id}/pdf`, { responseType: 'blob', observe: 'response' });
   }
-  agentRun(body: { url?: string; text?: string; allow_cover_letter: boolean; auto_apply?: boolean }) {
+  agentRun(body: { url?: string; text?: string; job_id?: number; allow_cover_letter: boolean; auto_apply?: boolean }) {
     return this.http.post<AgentRun>(`${this.base}/agent/run`, body);
   }
   agentRuns() { return this.http.get<AgentRun[]>(`${this.base}/agent/runs`); }
@@ -183,10 +187,6 @@ export class Api {
 
   applications() { return this.http.get<Application[]>(`${this.base}/applications`); }
   due() { return this.http.get<Application[]>(`${this.base}/applications/due`); }
-  createApplication(body: Partial<Application>) { return this.http.post<Application>(`${this.base}/applications`, body); }
-  updateApplication(id: number, body: { stage?: string; note?: string; notes?: string; snooze_days?: number }) {
-    return this.http.patch<Application>(`${this.base}/applications/${id}`, body);
-  }
   deleteApplication(id: number) { return this.http.delete<void>(`${this.base}/applications/${id}`); }
 
   chat(message: string, history: ChatTurn[]) { return this.http.post<ChatReply>(`${this.base}/chat`, { message, history }); }

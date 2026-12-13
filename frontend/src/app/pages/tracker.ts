@@ -1,4 +1,5 @@
 import { Component, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { Api, Application, STAGES, errorText } from '../api';
 
 const NEXT: Record<string, string[]> = {
@@ -13,6 +14,7 @@ const NEXT: Record<string, string[]> = {
 
 @Component({
   selector: 'app-tracker',
+  imports: [RouterLink],
   template: `
     <div class="row" style="justify-content: space-between">
       <h1>Application tracker</h1>
@@ -33,18 +35,8 @@ const NEXT: Record<string, string[]> = {
       </div>
     }
 
-    <div class="card">
-      <h2>Add application</h2>
-      <div class="row">
-        <input style="flex: 1" placeholder="Company" [value]="company()" (input)="company.set(val($event))" />
-        <input style="flex: 1" placeholder="Role" [value]="role()" (input)="role.set(val($event))" />
-        <select style="width: 9rem" [value]="stage()" (change)="stage.set(val($event))">
-          @for (s of stages.slice(0, 3); track s) { <option [value]="s">{{ s }}</option> }
-        </select>
-        <button (click)="add()" [disabled]="!company() || !role()">Add</button>
-      </div>
-      @if (error()) { <p class="error">{{ error() }}</p> }
-    </div>
+    <p class="muted">Applications are created by the <a routerLink="/agent">agent</a> from a job link. Update stages here; Tsenta-linked ones sync both ways.</p>
+    @if (error()) { <p class="error">{{ error() }}</p> }
 
     <div class="card">
       <div class="row" style="margin-bottom: .5rem">
@@ -58,9 +50,10 @@ const NEXT: Record<string, string[]> = {
             <td>{{ a.role }} @if (a.resume_variant) { <span class="muted">({{ a.resume_variant }})</span> }</td>
             <td><span class="tag">{{ a.stage }}</span>
               @if (a.external; as x) {
-                <div class="muted">Tsenta: {{ x.status || 'sent' }}
+                <div class="muted">Tsenta: {{ x.status || 'sent' }}@if (x.tracker_status) { · board {{ x.tracker_status }} }
                   @if (x.approval_url && !x.final) { · <a [href]="x.approval_url" target="_blank" rel="noopener">approve</a> }
                 </div>
+                @if (x.sync_error) { <div class="error">{{ x.sync_error }}</div> }
               }
             </td>
             <td class="muted">{{ a.applied_on ?? '-' }}</td>
@@ -75,7 +68,7 @@ const NEXT: Record<string, string[]> = {
             </td>
             <td><button class="ghost" (click)="remove(a)">✕</button></td>
           </tr>
-        } @empty { <tr><td colspan="7" class="muted">No applications yet.</td></tr> }
+        } @empty { <tr><td colspan="7" class="muted">No applications yet. Paste a job link on the Agent page.</td></tr> }
       </table>
     </div>
   `,
@@ -86,9 +79,6 @@ export class TrackerPage {
   apps = signal<Application[]>([]);
   due = signal<Application[]>([]);
   counts = signal<{ stage: string; n: number }[]>([]);
-  company = signal('');
-  role = signal('');
-  stage = signal('saved');
   error = signal('');
   syncing = signal(false);
   syncNote = signal('');
@@ -101,8 +91,9 @@ export class TrackerPage {
     this.syncing.set(true);
     this.api.tsentaSync().subscribe({
       next: (r) => {
-        const moved = r.results.filter((x) => x.moved_to_applied).length;
-        this.syncNote.set(`Checked ${r.checked} Tsenta application(s); ${moved} moved to applied.`);
+        const changed = r.results.filter((x) => x.moved?.length).length;
+        const errors = r.results.filter((x) => x.error).length;
+        this.syncNote.set(`Checked ${r.checked} Tsenta application(s): ${changed} stage change(s)${errors ? `, ${errors} error(s)` : ''}.`);
         this.syncing.set(false);
         this.load();
       },
@@ -122,12 +113,7 @@ export class TrackerPage {
     this.api.due().subscribe((d) => this.due.set(d));
   }
 
-  add() {
-    this.api.createApplication({ company: this.company(), role: this.role(), stage: this.stage() as any }).subscribe({
-      next: () => { this.company.set(''); this.role.set(''); this.load(); },
-      error: (e) => this.error.set(errorText(e)),
-    });
-  }
+
 
   move(a: Application, stage: string) {
     if (!stage) return;

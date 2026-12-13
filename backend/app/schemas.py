@@ -116,6 +116,7 @@ class ApplicationOut(BaseModel):
     applied_on: date | None
     follow_up_on: date | None
     notes: str
+    source: str = "manual"
     external: dict | None = None
     events: list[EventOut] = []
 

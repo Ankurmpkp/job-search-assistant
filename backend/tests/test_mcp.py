@@ -4,6 +4,7 @@ import json
 from mcp import Client
 
 from app.mcp_server import mcp
+from app.services import tracker
 from app.services.resume import upsert_resume
 
 
@@ -24,7 +25,8 @@ def test_tools_listed():
             return {t.name for t in (await c.list_tools()).tools}
     names = _run(go())
     assert {"triage_job", "save_job_details", "get_fit", "get_relevant_bullets", "check_tailored_text",
-            "list_applications", "add_application", "move_application", "due_followups"} <= names
+            "list_applications", "move_application", "due_followups", "run_application_agent"} <= names
+    assert "add_application" not in names
 
 
 def test_connector_flow_makes_no_model_calls(db, sample, fake):
@@ -43,7 +45,8 @@ def test_connector_flow_makes_no_model_calls(db, sample, fake):
             bullets = _data(await c.call_tool("get_relevant_bullets", {"job_id": job_id}))
             bad = _data(await c.call_tool("check_tailored_text", {"text": "Cut latency 95% using Terraform", "resume": "backend"}))
             good = _data(await c.call_tool("check_tailored_text", {"text": "Built Django REST APIs for 40 clinics", "resume": "backend"}))
-            app = _data(await c.call_tool("add_application", {"company": "Globex Payments", "role": "Senior Backend Engineer", "job_id": job_id, "stage": "applied"}))
+            app = {"id": tracker.create(db, company="Globex Payments", role="Senior Backend Engineer", job_id=job_id,
+                                        stage="applied", source="agent").id}
             moved = _data(await c.call_tool("move_application", {"application_id": app["id"], "stage": "interview", "note": "phone screen booked"}))
             summary = _data(await c.call_tool("pipeline_summary", {}))
             return saved, bullets, bad, good, moved, summary

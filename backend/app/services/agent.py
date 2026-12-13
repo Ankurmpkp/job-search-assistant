@@ -154,10 +154,13 @@ def _do(db: Session, llm: LLM, st: RunState, d: dict, budget_left: float) -> tup
         if existing is not None:
             st.done.add(action)
             st.application_id = existing.id
+            if existing.source != "agent":
+                existing.source = "agent"
+                db.commit()
             return f"ok: already in tracker as {existing.stage}", 0.0
         variant = d.get("resume") or st.fit["recommended_resume"]
         app = tracker.create(db, company=st.job.company or "Unknown company", role=st.job.title or "Role",
-                             job_id=st.job.id, resume_variant=variant, notes="Added by the application agent")
+                             job_id=st.job.id, resume_variant=variant, notes="Added by the application agent", source="agent")
         st.done.add(action)
         st.application_id = app.id
         return f"ok: saved to tracker (follow up on {app.follow_up_on})", 0.0
@@ -173,7 +176,7 @@ def _ensure_application(db: Session, st: RunState, variant: str | None) -> Appli
     app = app or db.scalar(select(Application).where(Application.job_id == st.job.id))
     if app is None:
         app = tracker.create(db, company=st.job.company or "Unknown company", role=st.job.title or "Role",
-                             job_id=st.job.id, resume_variant=variant, notes="Added by the application agent")
+                             job_id=st.job.id, resume_variant=variant, notes="Added by the application agent", source="agent")
     st.application_id = app.id
     st.done.add("add_to_tracker")
     return app
