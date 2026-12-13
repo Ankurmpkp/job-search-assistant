@@ -187,6 +187,9 @@ export class Api {
 
   applications() { return this.http.get<Application[]>(`${this.base}/applications`); }
   due() { return this.http.get<Application[]>(`${this.base}/applications/due`); }
+  updateApplication(id: number, body: { stage?: string; note?: string; notes?: string; snooze_days?: number }) {
+    return this.http.patch<Application>(`${this.base}/applications/${id}`, body);
+  }
   deleteApplication(id: number) { return this.http.delete<void>(`${this.base}/applications/${id}`); }
 
   chat(message: string, history: ChatTurn[]) { return this.http.post<ChatReply>(`${this.base}/chat`, { message, history }); }
