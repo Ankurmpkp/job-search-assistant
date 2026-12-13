@@ -162,3 +162,42 @@ class AgentRunOut(BaseModel):
     generations: dict[str, int] = {}
     application_id: int | None = None
     approval_url: str | None = None
+    decision: str = ""
+
+
+class BulletEdit(BaseModel):
+    source_id: int
+    text: str = Field(max_length=600)
+
+
+class BulletsIn(BaseModel):
+    bullets: list[BulletEdit] = Field(max_length=40)
+
+
+class LetterIn(BaseModel):
+    letter: str = Field(max_length=6000)
+
+
+class ReviewMessageIn(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
+class RetailorIn(BaseModel):
+    kind: str = Field(pattern="^(bullets|cover_letter)$")
+    resume: str | None = None
+
+
+class DecisionIn(BaseModel):
+    decision: str = Field(pattern="^(apply|skip)$")
+    include_letter: bool = True
+
+
+class RunDetailOut(BaseModel):
+    run: AgentRunOut
+    job: JobOut | None
+    fit: dict | None
+    bullets: GenerationOut | None
+    cover_letter: GenerationOut | None
+    application: ApplicationOut | None
+    messages: list[dict]
+    resumes: list[str]

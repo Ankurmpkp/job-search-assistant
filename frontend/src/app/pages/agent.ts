@@ -50,6 +50,7 @@ import { Api, AgentRun, errorText, usd } from '../api';
           }
         </ol>
         <div class="row">
+          <a routerLink="/agent/runs/{{ r.id }}"><strong>Review, edit and decide →</strong></a>
           @if (r.generations?.['bullets']; as id) {
             <button (click)="pdf(id)">Download tailored resume (PDF)</button>
           }
@@ -74,7 +75,11 @@ import { Api, AgentRun, errorText, usd } from '../api';
       @for (h of history(); track h.id) {
         <div class="card">
           <div class="row" style="justify-content: space-between">
-            <span>#{{ h.id }} · {{ verdictLabel(h) }} · {{ h.steps.length }} steps · {{ usd(h.cost_usd) }}</span>
+            <span>
+              @if (h.job_id) { <a routerLink="/agent/runs/{{ h.id }}">#{{ h.id }} {{ h.job?.title || '' }}</a> } @else { #{{ h.id }} }
+              · {{ verdictLabel(h) }} · {{ h.steps.length }} steps · {{ usd(h.cost_usd) }}
+              @if (h.decision) { · <span class="tag">{{ h.decision }}</span> }
+            </span>
             <span class="muted">{{ h.created_at.slice(0, 16).replace('T', ' ') }}</span>
           </div>
           @if (h.summary) { <div class="muted">{{ h.summary }}</div> }

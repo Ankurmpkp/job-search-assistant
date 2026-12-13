@@ -164,6 +164,11 @@ class AgentRun(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     steps: Mapped[list] = mapped_column(JSON, default=list)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    # Latest documents for this run, e.g. {"bullets": 12, "cover_letter": 13}. Edits add new generations.
+    generations: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    # Review conversation for this run: [{"role": "user"|"assistant", "content": str, ...}]
+    messages: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    decision: Mapped[str] = mapped_column(String(16), default="", server_default="")  # "" | applied | skipped
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

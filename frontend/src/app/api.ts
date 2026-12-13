@@ -50,6 +50,26 @@ export interface AgentRun {
   generations?: Record<string, number>;
   application_id?: number | null;
   approval_url?: string | null;
+  decision?: '' | 'applied' | 'skipped';
+}
+
+export interface ReviewMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  at: string;
+  changed?: string[];
+  cost_usd?: number;
+}
+
+export interface RunDetail {
+  run: AgentRun;
+  job: Job | null;
+  fit: { fits: Fit[]; recommended_resume: string | null } | null;
+  bullets: Generation | null;
+  cover_letter: Generation | null;
+  application: Application | null;
+  messages: ReviewMessage[];
+  resumes: string[];
 }
 
 export interface Fit {
@@ -170,6 +190,21 @@ export class Api {
     return this.http.post<AgentRun>(`${this.base}/agent/run`, body);
   }
   agentRuns() { return this.http.get<AgentRun[]>(`${this.base}/agent/runs`); }
+  runDetail(id: number) { return this.http.get<RunDetail>(`${this.base}/agent/runs/${id}`); }
+  runMessage(id: number, message: string) {
+    return this.http.post<RunDetail>(`${this.base}/agent/runs/${id}/messages`, { message });
+  }
+  runBullets(id: number, bullets: { source_id: number; text: string }[]) {
+    return this.http.put<RunDetail>(`${this.base}/agent/runs/${id}/bullets`, { bullets });
+  }
+  runLetter(id: number, letter: string) { return this.http.put<RunDetail>(`${this.base}/agent/runs/${id}/letter`, { letter }); }
+  runRetailor(id: number, kind: 'bullets' | 'cover_letter', resume?: string) {
+    return this.http.post<RunDetail>(`${this.base}/agent/runs/${id}/retailor`, { kind, resume });
+  }
+  runDecision(id: number, decision: 'apply' | 'skip', include_letter = true) {
+    return this.http.post<{ decision: string; application_id: number | null; approval_url: string | null; already_sent?: boolean }>(
+      `${this.base}/agent/runs/${id}/decision`, { decision, include_letter });
+  }
   tsentaStatus() { return this.http.get<{ connected: boolean; connected_at: string | null }>(`${this.base}/tsenta/status`); }
   tsentaConnect() { return this.http.post<{ authorize_url: string }>(`${this.base}/tsenta/connect`, {}); }
   tsentaDisconnect() { return this.http.post<void>(`${this.base}/tsenta/disconnect`, {}); }

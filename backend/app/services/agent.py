@@ -182,9 +182,34 @@ def _ensure_application(db: Session, st: RunState, variant: str | None) -> Appli
     return app
 
 
+def send_to_tsenta(db: Session, job: Job, bullets: "Generation", letter: "Generation | None",
+                   application: Application | None = None) -> tuple[Application, "tsenta.ApplyResult | None"]:
+    """Build the PDF from a bullets generation and create the Tsenta application. No fit or warning checks:
+    callers decide. Returns (tracker row, result or None when it was already sent)."""
+    from app.services import resume_pdf, tsenta
+
+    pdf, _, _ = resume_pdf.generation_pdf(db, bullets)
+    resume = db.get(Resume, bullets.resume_id)
+    app = application or db.scalar(select(Application).where(Application.job_id == job.id))
+    if app is None:
+        app = tracker.create(db, company=job.company or "Unknown company", role=job.title or "Role",
+                             job_id=job.id, resume_variant=resume.name, notes="Added by the application agent",
+                             source="agent")
+    if app.external and app.external.get("application_id"):
+        return app, None
+    res = tsenta.apply(db, job_url=job.url, pdf=pdf, resume_variant=resume.name,
+                       cover_letter=letter.output.get("letter") if letter else None)
+    app.external = {"service": "tsenta", "application_id": res.application_id, "approval_url": res.approval_url,
+                    "status": res.status, "profile": res.profile_name}
+    app.resume_variant = resume.name
+    app.notes = (app.notes + "\n" if app.notes else "") + "Sent to Tsenta; waiting for approval."
+    db.commit()
+    return app, res
+
+
 def _apply_tsenta(db: Session, st: RunState, d: dict) -> tuple[str, float]:
     from app.models import Generation
-    from app.services import resume_pdf, tsenta
+    from app.services import tsenta
 
     if not st.auto_apply:
         return "refused: auto-apply is off for this run", 0.0
@@ -198,25 +223,19 @@ def _apply_tsenta(db: Session, st: RunState, d: dict) -> tuple[str, float]:
     gen = db.get(Generation, st.generations["bullets"])
     if gen.warnings:
         return f"refused: the tailored bullets have {len(gen.warnings)} fabrication warnings; review them first", 0.0
-    pdf, _, _ = resume_pdf.generation_pdf(db, gen)
     letter = None
     if "cover_letter" in st.generations:
         lg = db.get(Generation, st.generations["cover_letter"])
-        letter = None if lg.warnings else lg.output.get("letter")
-    resume = db.get(Resume, gen.resume_id)
-    app = _ensure_application(db, st, resume.name)
-    if app.external and app.external.get("application_id"):
-        st.done.add("apply_via_tsenta")
-        return "ok: already sent to Tsenta earlier", 0.0
+        letter = None if lg.warnings else lg
+    app = db.get(Application, st.application_id) if st.application_id else None
     try:
-        res = tsenta.apply(db, job_url=st.job.url, pdf=pdf, resume_variant=resume.name, cover_letter=letter)
+        app, res = send_to_tsenta(db, st.job, gen, letter, app)
     except tsenta.TsentaError as e:
         return f"failed: {e}", 0.0
-    app.external = {"service": "tsenta", "application_id": res.application_id, "approval_url": res.approval_url,
-                    "status": res.status, "profile": res.profile_name}
-    app.notes = (app.notes + "\n" if app.notes else "") + "Sent to Tsenta; waiting for approval."
-    db.commit()
-    st.done.add("apply_via_tsenta")
+    st.application_id = app.id
+    st.done.update({"add_to_tracker", "apply_via_tsenta"})
+    if res is None:
+        return "ok: already sent to Tsenta earlier", 0.0
     st.approval_url = res.approval_url
     return f"ok: Tsenta application created ({res.status}); approve it on Tsenta", 0.0
 
@@ -319,8 +338,10 @@ def run(db: Session, llm: LLM, *, url: str | None = None, text: str | None = Non
     record.summary = summary
     record.steps = st.steps
     record.cost_usd = round(st.cost, 6)
+    record.generations = dict(st.generations)
+    if "apply_via_tsenta" in st.done:
+        record.decision = "applied"
     db.commit()
-    record.generations = dict(st.generations)  # transient, for the response
     record.application_id = st.application_id
     record.approval_url = st.approval_url
     record.fit = st.fit

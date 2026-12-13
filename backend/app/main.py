@@ -18,6 +18,7 @@ from app.models import AgentRun, Application, Generation, Job, Resume
 from app.services import chat as chat_svc
 from app.services import tailor as tailor_svc
 from app.services import agent as agent_svc
+from app.services import workspace
 from app.services import resume_file, resume_pdf, tracker, triage, tsenta, tsenta_sync, usage
 from app.services.resume import upsert_resume
 
@@ -230,7 +231,90 @@ def tsenta_sync_all(db: Session = Depends(get_db)):
 
 @app.get("/api/agent/runs", response_model=list[schemas.AgentRunOut])
 def agent_runs(limit: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
-    return list(db.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(limit)))
+    runs = list(db.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(limit)))
+    jobs = {j.id: j for j in db.scalars(select(Job).where(Job.id.in_({r.job_id for r in runs if r.job_id})))}
+    return [{**schemas.AgentRunOut.model_validate(r).model_dump(exclude={"job"}), "job": jobs.get(r.job_id)} for r in runs]
+
+
+def _run(db: Session, run_id: int):
+    try:
+        return workspace.get_run(db, run_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except workspace.WorkspaceError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+def _detail(db: Session, run) -> dict:
+    return workspace.detail(db, run)
+
+
+@app.get("/api/agent/runs/{run_id}", response_model=schemas.RunDetailOut)
+def agent_run_detail(run_id: int, db: Session = Depends(get_db)):
+    """Everything about one run for the review page: job, fit, current documents, tracker row, conversation."""
+    return _detail(db, _run(db, run_id))
+
+
+@app.post("/api/agent/runs/{run_id}/messages", response_model=schemas.RunDetailOut)
+def agent_run_message(run_id: int, body: schemas.ReviewMessageIn, db: Session = Depends(get_db),
+                      llm: LLM = Depends(get_llm)):
+    """Talk the application through; edits the bullets or letter when asked."""
+    run = _run(db, run_id)
+    try:
+        workspace.converse(db, llm, run, body.message)
+    except workspace.WorkspaceError as e:
+        raise HTTPException(422, str(e)) from e
+    except BudgetExceeded as e:
+        raise HTTPException(429, str(e)) from e
+    except LLMError as e:
+        raise HTTPException(502, str(e)) from e
+    return _detail(db, run)
+
+
+@app.put("/api/agent/runs/{run_id}/bullets", response_model=schemas.RunDetailOut)
+def agent_run_bullets(run_id: int, body: schemas.BulletsIn, db: Session = Depends(get_db)):
+    run = _run(db, run_id)
+    try:
+        workspace.save_bullets(db, run, [b.model_dump() for b in body.bullets])
+    except workspace.WorkspaceError as e:
+        raise HTTPException(422, str(e)) from e
+    return _detail(db, run)
+
+
+@app.put("/api/agent/runs/{run_id}/letter", response_model=schemas.RunDetailOut)
+def agent_run_letter(run_id: int, body: schemas.LetterIn, db: Session = Depends(get_db)):
+    run = _run(db, run_id)
+    try:
+        workspace.save_letter(db, run, body.letter)
+    except workspace.WorkspaceError as e:
+        raise HTTPException(422, str(e)) from e
+    return _detail(db, run)
+
+
+@app.post("/api/agent/runs/{run_id}/retailor", response_model=schemas.RunDetailOut)
+def agent_run_retailor(run_id: int, body: schemas.RetailorIn, db: Session = Depends(get_db),
+                       llm: LLM = Depends(get_llm)):
+    """Fresh draft of the bullets or letter, optionally from another resume."""
+    run = _run(db, run_id)
+    try:
+        workspace.retailor(db, llm, run, body.kind, body.resume)
+    except workspace.WorkspaceError as e:
+        raise HTTPException(422, str(e)) from e
+    except BudgetExceeded as e:
+        raise HTTPException(429, str(e)) from e
+    except LLMError as e:
+        raise HTTPException(502, str(e)) from e
+    return _detail(db, run)
+
+
+@app.post("/api/agent/runs/{run_id}/decision")
+def agent_run_decision(run_id: int, body: schemas.DecisionIn, db: Session = Depends(get_db)):
+    """Your call: apply (send to Tsenta with the current documents, whatever the fit) or skip."""
+    run = _run(db, run_id)
+    try:
+        return workspace.decide(db, run, body.decision, include_letter=body.include_letter)
+    except workspace.WorkspaceError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @app.get("/api/jobs/{job_id}/generations", response_model=list[schemas.GenerationOut])
