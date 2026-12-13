@@ -36,25 +36,48 @@ def pdf_to_text(data: bytes) -> str:
     return text
 
 
+_NAME_GLUED = re.compile(r"^((?:[A-Z][a-z'-]+ ){1,3}[A-Z][a-z'-]+?)([A-Z][a-z].*\|.*)$")
+_WRAP_AT = 85  # a paragraph line at least this long was probably wrapped by the PDF layout
+_LABEL = re.compile(r"^[A-Z][\w &/+.-]{1,30}:\s")  # "Languages: ...", a new line, not a wrap
+
+
+def split_name_line(line: str) -> list[str]:
+    """'Jane DoeRaleigh, NC | ...' (name glued to contact line by PDF extraction) -> two lines."""
+    m = _NAME_GLUED.match(line)
+    return [m.group(1), m.group(2)] if m else [line]
+
+
 def normalize(text: str) -> str:
-    """One bullet per line as '- text', wrapped bullet lines joined, headings kept."""
+    """One bullet per line as '- text', wrapped lines joined, headings kept."""
     out: list[str] = []
-    in_bullet = False
+    mode = ""  # "bullet" | "para" | ""
+    first = True
+    last_len = 0
     for raw in text.replace("\r", "").splitlines():
         line = raw.strip()
         if not line:
-            in_bullet = False
+            mode = ""
             out.append("")
             continue
+        if first:
+            first = False
+            parts = split_name_line(line)
+            if len(parts) == 2:
+                out.extend(parts)
+                continue
+        is_break = bool(_HEADING.match(line) or _ROLE_LINE.search(line))
         if _GLYPH.match(line) or _DASH_BULLET.match(line):
             body = _DASH_BULLET.sub("", _GLYPH.sub("", line), count=1).strip()
             out.append(f"- {body}")
-            in_bullet = True
-        elif in_bullet and not _HEADING.match(line) and not _ROLE_LINE.search(line):
+            mode = "bullet"
+        elif mode == "bullet" and not is_break:
+            out[-1] = f"{out[-1]} {line}"
+        elif mode == "para" and not is_break and last_len >= _WRAP_AT and not _LABEL.match(line):
             out[-1] = f"{out[-1]} {line}"
         else:
             out.append(line)
-            in_bullet = False
+            mode = "" if is_break else "para"
+        last_len = len(line)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 

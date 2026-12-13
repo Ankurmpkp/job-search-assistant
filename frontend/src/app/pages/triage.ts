@@ -81,7 +81,15 @@ import { Api, Job, TailorResult, Triage, errorText, usd } from '../api';
         } @else {
           <p style="white-space: pre-wrap">{{ g.generation.output.letter }}</p>
         }
-        <button class="ghost" (click)="tailor(g.generation.kind, true)" [disabled]="tailoring()">Regenerate</button>
+        <div class="row">
+          <button (click)="downloadPdf(g.generation.id)" [disabled]="downloading()">
+            {{ downloading() ? 'Building PDF…' : (g.generation.kind === 'bullets' ? 'Download tailored resume (PDF)' : 'Download cover letter (PDF)') }}
+          </button>
+          <button class="ghost" (click)="tailor(g.generation.kind, true)" [disabled]="tailoring()">Regenerate</button>
+        </div>
+        @if (g.generation.warnings.length && g.generation.kind === 'bullets') {
+          <p class="muted">The PDF uses the tailored bullets as shown, including any flagged above. Regenerate or fix the resume first if a warning matters.</p>
+        }
       </div>
     }
 
@@ -103,6 +111,7 @@ export class TriagePage {
   useLlm = signal(true);
   busy = signal(false);
   tailoring = signal(false);
+  downloading = signal(false);
   error = signal('');
   result = signal<Triage | null>(null);
   gen = signal<TailorResult | null>(null);
@@ -138,6 +147,24 @@ export class TriagePage {
   open(id: number) {
     this.gen.set(null);
     this.api.job(id).subscribe((r) => this.result.set(r));
+  }
+
+  downloadPdf(id: number) {
+    this.downloading.set(true);
+    this.api.generationPdf(id).subscribe({
+      next: (res) => {
+        const cd = res.headers.get('Content-Disposition') ?? '';
+        const name = /filename="([^"]+)"/.exec(cd)?.[1] ?? 'resume.pdf';
+        const url = URL.createObjectURL(res.body as Blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        this.downloading.set(false);
+      },
+      error: (e) => { this.error.set(errorText(e)); this.downloading.set(false); },
+    });
   }
 
   tailor(kind: 'bullets' | 'cover_letter', regenerate = false) {

@@ -133,6 +133,9 @@ export class Api {
     form.append('file', file);
     return this.http.post<Resume>(`${this.base}/resumes/upload`, form);
   }
+  generationPdf(id: number) {
+    return this.http.get(`${this.base}/generations/${id}/pdf`, { responseType: 'blob', observe: 'response' });
+  }
   deleteResume(name: string) { return this.http.delete<void>(`${this.base}/resumes/${encodeURIComponent(name)}`); }
 
   triage(text: string, url: string | null, use_llm = true) {

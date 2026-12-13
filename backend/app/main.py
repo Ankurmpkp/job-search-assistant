@@ -1,9 +1,10 @@
+import re
 import secrets
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,7 +16,7 @@ from app.mcp_server import mcp
 from app.models import Application, Generation, Job, Resume
 from app.services import chat as chat_svc
 from app.services import tailor as tailor_svc
-from app.services import resume_file, tracker, triage, usage
+from app.services import resume_file, resume_pdf, tracker, triage, usage
 from app.services.resume import upsert_resume
 
 
@@ -148,6 +149,31 @@ def tailor_job(job_id: int, body: schemas.TailorIn, db: Session = Depends(get_db
         raise HTTPException(400, "add a resume first")
     gen, cost, hit, down = tailor_svc.tailor(db, llm, job, resume, body.kind, body.regenerate)
     return {"generation": gen, "resume": resume.name, "cost_usd": cost, "cache_hit": hit, "downgraded": down}
+
+
+@app.get("/api/generations/{gen_id}/pdf")
+def generation_pdf(gen_id: int, db: Session = Depends(get_db)):
+    """The tailored resume (bullets swapped in) or the cover letter, as a one-page PDF."""
+    gen = db.get(Generation, gen_id)
+    if gen is None:
+        raise HTTPException(404, "generation not found")
+    resume = db.get(Resume, gen.resume_id)
+    job = db.get(Job, gen.job_id)
+    text = resume_file.normalize(resume.text)
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    owner = lines[0].strip().lstrip("#").strip() if lines else ""
+    if gen.kind == "bullets":
+        swaps = {b["original"].strip(): b["text"].strip()
+                 for b in gen.output.get("bullets", []) if b.get("original") and b.get("text")}
+        tailored, n = resume_pdf.swap_bullets(text, swaps)
+        pdf, label, headers = resume_pdf.resume_pdf(tailored), "Resume", {"X-Bullets-Swapped": str(n)}
+    else:
+        contact = lines[1].strip() if len(lines) > 1 and " | " in lines[1] else ""
+        pdf, label, headers = resume_pdf.letter_pdf(owner, contact, gen.output.get("letter", "")), "Cover_Letter", {}
+    slug = lambda s: re.sub(r"[^A-Za-z0-9]+", "_", s or "").strip("_")[:40]
+    fname = "_".join(p for p in (slug(owner), label, slug(job.company if job else "")) if p) + ".pdf"
+    headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+    return Response(content=pdf, media_type="application/pdf", headers=headers)
 
 
 @app.get("/api/jobs/{job_id}/generations", response_model=list[schemas.GenerationOut])

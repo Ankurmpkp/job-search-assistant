@@ -135,3 +135,34 @@ def test_usage_dashboard(client, sample, fake):
     assert u["budget"]["mode"] == "normal" and u["total_usd"] > 0
     assert u["saved_usd"] > 0
     assert len(u["per_day"]) == 7
+
+
+def test_generation_pdf_swaps_tailored_bullets(client, sample, db):
+    import io
+
+    from pypdf import PdfReader
+
+    from app.models import Generation
+
+    _load(client, sample)
+    job = client.post("/api/jobs/triage", json={"text": sample["job_backend"]}).json()["job"]
+    gen_id = client.post(f"/api/jobs/{job['id']}/tailor", json={"kind": "bullets"}).json()["generation"]["id"]
+    resume = client.get("/api/resumes").json()
+    backend = next(r for r in resume if r["name"] == "backend")
+    original = backend["bullets"][0]["text"]
+    g = db.get(Generation, gen_id)
+    g.output = {"bullets": [{"source_id": backend["bullets"][0]["id"], "original": original,
+                             "text": "Tailored first bullet about Django REST APIs"}]}
+    db.commit()
+
+    r = client.get(f"/api/generations/{gen_id}/pdf")
+    assert r.status_code == 200 and r.content[:5] == b"%PDF-"
+    assert r.headers["x-bullets-swapped"] == "1"
+    assert r.headers["content-disposition"].endswith('.pdf"')
+    text = PdfReader(io.BytesIO(r.content)).pages[0].extract_text()
+    assert "Tailored first bullet" in text and original[:30] not in text
+
+    letter = client.post(f"/api/jobs/{job['id']}/tailor", json={"kind": "cover_letter"}).json()["generation"]["id"]
+    r = client.get(f"/api/generations/{letter}/pdf")
+    assert r.status_code == 200 and "Cover_Letter" in r.headers["content-disposition"]
+    assert client.get("/api/generations/99999/pdf").status_code == 404
