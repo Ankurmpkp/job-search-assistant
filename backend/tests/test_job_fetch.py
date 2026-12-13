@@ -105,3 +105,20 @@ def test_redirect_is_rechecked(monkeypatch):
     with pytest.raises(jf.FetchError, match="private"):
         jf.fetch_job("https://evil.example/job", jf.Fetcher(transport=t))
     assert calls == ["https://evil.example/job", "http://10.0.0.1/internal"]
+
+
+def test_gzip_page_and_network_errors():
+    import gzip
+
+    page = f"<html><head><title>Role</title></head><body><main>{DESC}</main></body></html>".encode()
+    gz = httpx.Response(200, content=gzip.compress(page), headers={"content-type": "text/html", "content-encoding": "gzip"})
+
+    def handler(req):
+        if req.url.host == "down.example":
+            raise httpx.ConnectError("boom")
+        return gz
+
+    f = jf.Fetcher(transport=httpx.MockTransport(handler), check_ips=False)
+    assert "Kubernetes" in jf.fetch_job("https://gz.example/job", f).text
+    with pytest.raises(jf.FetchError, match="could not load the posting"):
+        jf.fetch_job("https://down.example/job", f)

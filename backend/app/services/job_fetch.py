@@ -136,7 +136,9 @@ class Fetcher:
                     body += chunk
                     if len(body) > MAX_BYTES:
                         raise FetchError("page is too large")
-                resp = httpx.Response(r.status_code, headers=r.headers, content=body, request=r.request)
+                # iter_bytes() already decompressed the body, so drop the encoding headers.
+                headers = {k: v for k, v in r.headers.items() if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")}
+                resp = httpx.Response(r.status_code, headers=headers, content=body, request=r.request)
             if resp.status_code in (401, 403, 429):
                 raise FetchError(f"the site refused automated access (HTTP {resp.status_code}); paste the posting text instead")
             if resp.status_code >= 400:
@@ -275,11 +277,14 @@ def fetch_job(url: str, fetcher: Fetcher | None = None) -> FetchedJob:
                              "(or use the company's own careers link)")
     f = fetcher or Fetcher()
     job = None
-    for reader in (_greenhouse, _lever, _ashby, _workday):
-        job = reader(f, url, u)
-        if job:
-            break
-    job = job or _generic(f, url)
+    try:
+        for reader in (_greenhouse, _lever, _ashby, _workday):
+            job = reader(f, url, u)
+            if job:
+                break
+        job = job or _generic(f, url)
+    except httpx.HTTPError as e:
+        raise FetchError(f"could not load the posting ({type(e).__name__}); paste the posting text instead") from e
     if len(job.text) < 200:
         raise FetchError("could not find the job description on that page; paste the posting text instead")
     return job
