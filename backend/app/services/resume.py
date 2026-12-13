@@ -11,7 +11,9 @@ from app.services.skills import extract_skills
 
 _BULLET = re.compile(r"^\s*(?:[-*•▪◦]|\d+[.)])\s+(.*\S)\s*$")
 _HEADING = re.compile(r"^\s*(?:#{1,6}\s+(.+?)|([A-Z][A-Z &/]{2,40}))\s*:?\s*$")
-_YEAR_RANGE = re.compile(r"((?:19|20)\d{2})\s*(?:-|–|to)\s*((?:19|20)\d{2}|present|current|now)", re.IGNORECASE)
+_YEAR_RANGE = re.compile(
+    r"((?:19|20)\d{2})\s*(?:-|–|—|to)\s*(?:[A-Za-z]{3,9}\.?\s+)?((?:19|20)\d{2}|present|current|now)", re.IGNORECASE
+)
 
 
 @dataclass
@@ -42,15 +44,38 @@ def parse_bullets(text: str) -> list[ParsedBullet]:
     return out
 
 
-def years_from_text(text: str, this_year: int = 2026) -> float:
-    """Sum of non-overlapping year ranges found in the resume."""
-    spans = []
-    for m in _YEAR_RANGE.finditer(text):
-        start = int(m.group(1))
-        end_raw = m.group(2).lower()
-        end = this_year if not end_raw.isdigit() else int(end_raw)
-        if start <= end:
-            spans.append((start, end))
+_MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+_DATED_RANGE = re.compile(
+    r"(?:([A-Za-z]{3,9})\.?\s+)?((?:19|20)\d{2})\s*(?:-|–|—|to)\s*"
+    r"(?:([A-Za-z]{3,9})\.?\s+)?((?:19|20)\d{2}|present|current|now)",
+    re.IGNORECASE,
+)
+_EDU = re.compile(r"\b(education|degree|university|college|b\.?s\.?|m\.?s\.?|bachelor|master|ph\.?d|gpa|cgpa)\b", re.I)
+
+
+def _month(word: str | None, default: int) -> int:
+    return _MONTHS.get((word or "")[:3].lower(), default)
+
+
+def years_from_text(text: str, this_year: int = 2026, this_month: int = 12) -> float:
+    """Work experience in years: union of dated ranges, skipping the education section."""
+    spans: list[tuple[int, int]] = []
+    in_edu = False
+    for line in text.splitlines():
+        h = _HEADING.match(line)
+        if h and not _BULLET.match(line):
+            in_edu = bool(re.search(r"education", (h.group(1) or h.group(2) or ""), re.I))
+        if in_edu or _EDU.search(line):
+            continue
+        for m in _DATED_RANGE.finditer(line):
+            sy, end_raw = int(m.group(2)), m.group(4).lower()
+            start = sy * 12 + _month(m.group(1), 1) - 1
+            if end_raw.isdigit():
+                end = int(end_raw) * 12 + _month(m.group(3), 12) - 1
+            else:
+                end = this_year * 12 + this_month - 1
+            if start <= end:
+                spans.append((start, end + 1))
     spans.sort()
     total, cur_s, cur_e = 0, None, None
     for s, e in spans:
@@ -62,7 +87,7 @@ def years_from_text(text: str, this_year: int = 2026) -> float:
             cur_e = max(cur_e, e)
     if cur_e is not None:
         total += cur_e - cur_s
-    return float(total)
+    return round(total / 12, 1)
 
 
 def upsert_resume(db: Session, name: str, text: str) -> Resume:

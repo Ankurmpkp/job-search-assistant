@@ -1,7 +1,7 @@
 import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import select
@@ -15,7 +15,7 @@ from app.mcp_server import mcp
 from app.models import Application, Generation, Job, Resume
 from app.services import chat as chat_svc
 from app.services import tailor as tailor_svc
-from app.services import tracker, triage, usage
+from app.services import resume_file, tracker, triage, usage
 from app.services.resume import upsert_resume
 
 
@@ -89,6 +89,19 @@ def list_resumes(db: Session = Depends(get_db)):
 @app.put("/api/resumes", response_model=schemas.ResumeOut)
 def put_resume(body: schemas.ResumeIn, db: Session = Depends(get_db)):
     return upsert_resume(db, body.name.strip().lower(), body.text)
+
+
+@app.post("/api/resumes/upload", response_model=schemas.ResumeOut)
+async def upload_resume(name: str = Form(...), file: UploadFile = File(...), db: Session = Depends(get_db)):
+    data = await file.read(resume_file.MAX_BYTES + 1)
+    try:
+        text = resume_file.file_to_text(file.filename or "", data)
+    except resume_file.ResumeFileError as e:
+        raise HTTPException(422, str(e)) from e
+    clean = name.strip().lower()
+    if not clean:
+        raise HTTPException(422, "name is required")
+    return upsert_resume(db, clean[:64], text)
 
 
 @app.delete("/api/resumes/{name}", status_code=204)

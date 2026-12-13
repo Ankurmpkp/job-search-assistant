@@ -28,4 +28,4 @@ def test_parse_bullets_and_years(sample):
     assert len(bullets) == 9
     assert bullets[0].section.startswith("Senior Software Engineer")
     assert "Django" in bullets[0].skills
-    assert years_from_text(text) == 8.0  # 2018-2021 + 2021-2026, overlap merged
+    assert years_from_text(text) == 9.0  # 2018-2021 + 2021-present (Dec 2026), overlap merged

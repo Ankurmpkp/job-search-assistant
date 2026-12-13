@@ -11,6 +11,7 @@ A personal assistant for a job search: it triages job postings against your resu
 | Feature | What it does | Model use |
 |---|---|---|
 | **Job triage** | Paste a posting; get title, company, level, years, must-have and nice-to-have skills, then a fit score for each resume variant with matched skills and gaps, and a recommended variant (backend vs fullstack). | Rules extract skills, years, level and remote for free. One small-model call extracts title, company and the must-have split. A posting seen before is free. |
+| **Resume upload** | Upload each resume variant as a PDF (or paste text). Bullets, sections, skills and months of experience are parsed out; education dates are ignored. | None: text extraction with pypdf and rules. |
 | **Tailoring** | Rewrites the most relevant resume bullets for a role, or drafts a cover letter, using only facts from your resume. | Larger model, cached resume prefix, capped JSON output. |
 | **Fabrication check** | Flags any tailored bullet or letter that adds a number or a skill not on your resume, or points at a bullet that does not exist. | None (plain code). |
 | **Tracker** | Applications with a stage machine (saved → applied → screening → interview → offer / rejected / withdrawn), full history, and automatic follow-up dates per stage. | None. |

@@ -127,6 +127,12 @@ export class Api {
 
   resumes() { return this.http.get<Resume[]>(`${this.base}/resumes`); }
   saveResume(name: string, text: string) { return this.http.put<Resume>(`${this.base}/resumes`, { name, text }); }
+  uploadResume(name: string, file: File) {
+    const form = new FormData();
+    form.append('name', name);
+    form.append('file', file);
+    return this.http.post<Resume>(`${this.base}/resumes/upload`, form);
+  }
   deleteResume(name: string) { return this.http.delete<void>(`${this.base}/resumes/${encodeURIComponent(name)}`); }
 
   triage(text: string, url: string | null, use_llm = true) {
