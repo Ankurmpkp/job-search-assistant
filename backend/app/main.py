@@ -19,7 +19,7 @@ from app.services import tracker, triage, usage
 from app.services.resume import upsert_resume
 
 
-MCP_TOKEN = get_settings().mcp_token
+MCP_TOKEN = get_settings().mcp_token.strip()
 if MCP_TOKEN and len(MCP_TOKEN) < 24:
     raise RuntimeError("MCP_TOKEN must be at least 24 characters")
 
@@ -50,7 +50,7 @@ app.add_middleware(
 )
 
 
-API_TOKEN = get_settings().api_token
+API_TOKEN = get_settings().api_token.strip()
 
 
 @app.middleware("http")

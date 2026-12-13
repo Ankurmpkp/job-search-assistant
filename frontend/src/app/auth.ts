@@ -15,7 +15,7 @@ export const tokenStore = {
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const router = inject(Router);
   const token = tokenStore.get();
-  const authed = token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
+  const authed = token && !req.headers.has('Authorization') ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
   return next(authed).pipe(
     catchError((err: HttpErrorResponse) => {
       if (err.status === 401 && !router.url.startsWith('/login')) {
