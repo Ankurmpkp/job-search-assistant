@@ -8,14 +8,20 @@ import { Api, AgentRun, errorText, usd } from '../api';
   template: `
     <h1>Application agent</h1>
     <div class="card">
-      <p class="muted">Paste a posting. The agent decides what to prepare: tailored bullets, a cover letter, a tracker entry, or skip.
-        Each decision is a small-model call; only tailoring uses the larger model. Capped per run by steps and cost.</p>
-      <textarea style="min-height: 200px" placeholder="Job posting text" [value]="text()" (input)="text.set(val($event))"></textarea>
-      <div class="row" style="margin-top: .5rem">
-        <button (click)="go()" [disabled]="busy() || text().length < 50">{{ busy() ? 'Agent working…' : 'Run agent' }}</button>
-        <label class="muted"><input type="checkbox" [checked]="letters()" (change)="letters.set(!letters())" /> allow cover letter</label>
-        @if (error()) { <span class="error">{{ error() }}</span> }
+      <p class="muted">Paste a job link. The agent fetches the posting, scores it against your resumes, and decides what to prepare:
+        tailored bullets, a cover letter, a tracker entry, or skip. You review and click Submit on the company's site.</p>
+      <div class="row">
+        <input style="flex: 1" placeholder="https://job-boards.greenhouse.io/company/jobs/123" [value]="url()" (input)="url.set(val($event))" (keydown.enter)="go()" />
+        <button (click)="go()" [disabled]="busy() || !canRun()">{{ busy() ? 'Agent working…' : 'Run agent' }}</button>
       </div>
+      <div class="row" style="margin-top: .5rem">
+        <label class="muted"><input type="checkbox" [checked]="letters()" (change)="letters.set(!letters())" /> allow cover letter</label>
+        <button class="ghost" (click)="showPaste.set(!showPaste())">{{ showPaste() ? 'Hide text box' : 'Paste text instead' }}</button>
+      </div>
+      @if (showPaste()) {
+        <textarea style="min-height: 180px; margin-top: .5rem" placeholder="Job posting text (for LinkedIn, Indeed or pages that block fetching)" [value]="text()" (input)="text.set(val($event))"></textarea>
+      }
+      @if (error()) { <p class="error">{{ error() }}</p> }
     </div>
 
     @if (run(); as r) {
@@ -42,7 +48,12 @@ import { Api, AgentRun, errorText, usd } from '../api';
           @if (r.generations?.['cover_letter']; as id) {
             <button class="ghost" (click)="pdf(id)">Download cover letter (PDF)</button>
           }
-          @if (r.application_id) { <a routerLink="/tracker">Open tracker</a> }
+          @if (r.job?.url) { <a [href]="r.job?.url" target="_blank" rel="noopener">Open application page</a> }
+          @if (r.application_id) {
+            @if (submitted()) { <span class="tag">Marked applied ✓</span> }
+            @else { <button class="ghost" (click)="markApplied(r.application_id)">I submitted it</button> }
+            <a routerLink="/tracker">Open tracker</a>
+          }
           @if (r.job_id) { <a routerLink="/triage" [queryParams]="{ job: r.job_id }">See triage</a> }
         </div>
       </div>
@@ -65,6 +76,9 @@ import { Api, AgentRun, errorText, usd } from '../api';
 export class AgentPage {
   private api = inject(Api);
   text = signal('');
+  url = signal('');
+  showPaste = signal(false);
+  submitted = signal(false);
   letters = signal(true);
   busy = signal(false);
   error = signal('');
@@ -81,10 +95,23 @@ export class AgentPage {
     return r.verdict ? { apply: 'Apply', maybe: 'Maybe', skip: 'Skip' }[r.verdict] : r.status;
   }
 
+  canRun() { return /^https?:\/\//.test(this.url().trim()) || this.text().trim().length >= 50; }
+
+  markApplied(id: number) {
+    this.api.updateApplication(id, { stage: 'applied', note: 'Submitted after agent run' }).subscribe({
+      next: () => this.submitted.set(true),
+      error: (e) => this.error.set(errorText(e)),
+    });
+  }
+
   go() {
+    if (!this.canRun()) return;
     this.busy.set(true);
     this.error.set('');
-    this.api.agentRun(this.text(), this.letters()).subscribe({
+    this.submitted.set(false);
+    const text = this.text().trim();
+    const url = this.url().trim();
+    this.api.agentRun({ url: url || undefined, text: text.length >= 50 ? text : undefined, allow_cover_letter: this.letters() }).subscribe({
       next: (r) => { this.run.set(r); this.busy.set(false); this.loadHistory(); },
       error: (e) => { this.error.set(errorText(e)); this.busy.set(false); },
     });

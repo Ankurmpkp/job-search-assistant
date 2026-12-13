@@ -138,6 +138,7 @@ class ChatOut(BaseModel):
 
 
 class AgentRunIn(BaseModel):
+    url: str | None = Field(default=None, max_length=2048)
     text: str | None = Field(default=None, max_length=60000)
     job_id: int | None = None
     allow_cover_letter: bool = True

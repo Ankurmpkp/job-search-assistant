@@ -181,7 +181,8 @@ def generation_pdf(gen_id: int, db: Session = Depends(get_db)):
 def agent_run(body: schemas.AgentRunIn, db: Session = Depends(get_db), llm: LLM = Depends(get_llm)):
     """Let the application agent decide what to prepare for one posting, under step and cost caps."""
     try:
-        rec = agent_svc.run(db, llm, text=body.text, job_id=body.job_id, allow_cover_letter=body.allow_cover_letter)
+        rec = agent_svc.run(db, llm, url=body.url, text=body.text, job_id=body.job_id,
+                            allow_cover_letter=body.allow_cover_letter)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     out = schemas.AgentRunOut.model_validate(rec).model_dump()

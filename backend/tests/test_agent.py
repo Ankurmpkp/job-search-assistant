@@ -81,3 +81,32 @@ def test_agent_stops_at_step_cap(client, sample, fake, monkeypatch):
     _script(fake, [{"action": "add_to_tracker"}, {"action": "tailor_bullets"}, {"action": "finish"}])
     run = client.post("/api/agent/run", json={"text": sample["job_backend"]}).json()
     assert run["status"] == "stopped" and len(run["steps"]) == 2 and "2 steps" in run["summary"]
+
+
+def test_agent_from_link_fetches_then_decides(db, llm, fake, sample):
+    import httpx
+
+    from app.services import job_fetch
+    from app.services.resume import upsert_resume
+
+    upsert_resume(db, "backend", sample["resume_backend"])
+    posting = sample["job_backend"]
+    gh = {"title": "Senior Backend Engineer", "company_name": "Acme", "location": {"name": "Remote"},
+          "content": "<p>" + posting.replace("\n", "</p><p>") + "</p>", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/9"}
+    f = job_fetch.Fetcher(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=gh)), check_ips=False)
+    prompts = _script(fake, [{"action": "add_to_tracker"}, {"action": "finish", "verdict": "apply", "summary": "ok"}])
+    run = agent.run(db, llm, url="https://job-boards.greenhouse.io/acme/jobs/9", fetcher=f)
+    assert run.status == "done"
+    assert run.steps[0]["action"] == "fetch_job" and "from greenhouse" in run.steps[0]["observation"]
+    from app.models import Job
+
+    job = db.get(Job, run.job_id)
+    assert (job.title, job.company, job.url) == ("Senior Backend Engineer", "Acme", gh["absolute_url"])
+    assert "fetch_job -> ok" in prompts[0]
+
+
+def test_agent_link_failure_is_reported(client):
+    r = client.post("/api/agent/run", json={"url": "https://www.linkedin.com/jobs/view/1"})
+    assert r.status_code == 200
+    run = r.json()
+    assert run["status"] == "error" and "LinkedIn blocks" in run["summary"]

@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.llm import LLM, BudgetExceeded, LLMError
 from app.models import AgentRun, Application, Job, Resume
-from app.services import tracker, triage
+from app.services import job_fetch, tracker, triage
 from app.services.tailor import job_brief, tailor
 
 ACTIONS = ("tailor_bullets", "write_cover_letter", "add_to_tracker", "finish")
@@ -157,19 +157,49 @@ def _do(db: Session, llm: LLM, st: RunState, d: dict, budget_left: float) -> tup
     return f"refused: unknown action {action}", 0.0
 
 
-def run(db: Session, llm: LLM, *, text: str | None = None, job_id: int | None = None,
-        allow_cover_letter: bool = True) -> AgentRun:
+def _failed_run(db: Session, message: str, steps: list[dict]) -> AgentRun:
+    rec = AgentRun(job_id=None, status="error", summary=message, steps=steps, cost_usd=0.0)
+    db.add(rec)
+    db.commit()
+    rec.generations, rec.application_id, rec.fit = {}, None, None
+    return rec
+
+
+def run(db: Session, llm: LLM, *, url: str | None = None, text: str | None = None, job_id: int | None = None,
+        allow_cover_letter: bool = True, fetcher: job_fetch.Fetcher | None = None) -> AgentRun:
     s = get_settings()
+    first_steps: list[dict] = []
+    fetched: job_fetch.FetchedJob | None = None
     if job_id is not None:
         job = db.get(Job, job_id)
         if job is None:
             raise ValueError("job not found")
-    elif text and len(text.strip()) >= 50:
-        job, _, _ = triage.triage(db, llm, text)
     else:
-        raise ValueError("give a job_id or at least 50 characters of posting text")
+        if url and not (text and len(text.strip()) >= 50):
+            try:
+                fetched = job_fetch.fetch_job(url, fetcher)
+            except job_fetch.FetchError as e:
+                step = {"thought": "", "action": "fetch_job", "resume": "", "observation": f"failed: {e}",
+                        "decision_cost_usd": 0.0}
+                return _failed_run(db, f"Could not fetch the posting: {e}", [step])
+            text = job_fetch.as_posting_text(fetched)
+            first_steps.append({"thought": "", "action": "fetch_job", "resume": "", "decision_cost_usd": 0.0,
+                                "observation": f"ok: {fetched.title or 'posting'}"
+                                               f"{' at ' + fetched.company if fetched.company else ''} "
+                                               f"from {fetched.source} ({len(fetched.text)} chars)"})
+        if not (text and len(text.strip()) >= 50):
+            raise ValueError("give a job link, a job_id or at least 50 characters of posting text")
+        job, _, _ = triage.triage(db, llm, text, url=url)
+        if fetched:
+            # The board's own fields beat what the extractor guessed.
+            job.title = fetched.title or job.title
+            job.company = fetched.company if fetched.source != "page" and fetched.company else (job.company or fetched.company)
+            job.location = fetched.location or job.location
+            job.url = fetched.apply_url or url
+            db.commit()
 
     st = RunState(job=job, fit=triage.score_job(db, job), allow_cover_letter=allow_cover_letter)
+    st.steps.extend(first_steps)
     record = AgentRun(job_id=job.id, status="running", steps=[])
     db.add(record)
     db.commit()

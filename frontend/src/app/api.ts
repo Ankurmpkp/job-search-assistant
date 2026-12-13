@@ -160,8 +160,8 @@ export class Api {
   generationPdf(id: number) {
     return this.http.get(`${this.base}/generations/${id}/pdf`, { responseType: 'blob', observe: 'response' });
   }
-  agentRun(text: string, allow_cover_letter: boolean) {
-    return this.http.post<AgentRun>(`${this.base}/agent/run`, { text, allow_cover_letter });
+  agentRun(body: { url?: string; text?: string; allow_cover_letter: boolean }) {
+    return this.http.post<AgentRun>(`${this.base}/agent/run`, body);
   }
   agentRuns() { return this.http.get<AgentRun[]>(`${this.base}/agent/runs`); }
   deleteResume(name: string) { return this.http.delete<void>(`${this.base}/resumes/${encodeURIComponent(name)}`); }
