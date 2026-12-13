@@ -58,3 +58,20 @@ def test_connector_flow_makes_no_model_calls(db, sample, fake):
     assert moved["stage"] == "interview"
     assert "Globex Payments" in summary
     assert fake.calls == []  # Claude in the client does the thinking; the server never calls a model
+
+
+def test_agent_and_pdf_tools_for_apply_handoff(db, sample):
+    import base64
+
+    upsert_resume(db, "backend", sample["resume_backend"])
+
+    async def go():
+        async with Client(mcp) as c:
+            run = _data(await c.call_tool("run_application_agent", {"text": sample["job_backend"], "allow_cover_letter": False}))
+            pdf = _data(await c.call_tool("get_document_pdf", {"generation_id": run["generations"]["bullets"]}))
+            return run, pdf
+
+    run, pdf = _run(go())
+    assert run["steps"][0]["action"] == "tailor_bullets" and "bullets" in run["generations"]
+    raw = base64.b64decode(pdf["pdf_base64"])
+    assert raw[:5] == b"%PDF-" and pdf["bytes"] == len(raw) and pdf["filename"].endswith(".pdf")

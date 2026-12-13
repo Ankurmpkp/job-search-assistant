@@ -1,8 +1,9 @@
 """MCP server: exposes the assistant as tools for Claude apps (claude.ai custom connector).
 
 When Claude in claude.ai calls these tools, Claude itself does the reading and
-writing on the user's plan, so none of these tools call a model. They return
-data, store results and run the deterministic checks.
+writing on the user's plan, so these tools do not call a model. They return
+data, store results and run the deterministic checks. The one exception is
+run_application_agent, which runs the app's own agent on its API key.
 """
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ INSTRUCTIONS = """Tools for one person's job search: their resumes, analysed job
 Typical flow for a new posting: triage_job -> read the posting yourself and call save_job_details with the
 title, company and must-have / nice-to-have skills -> get_fit. To tailor: get_relevant_bullets, write the
 rewrite yourself using only facts from the resume, then check_tailored_text before showing it.
+To prepare and apply from a link in one go: run_application_agent(url) -> if the verdict is apply or maybe,
+get_document_pdf(generations.bullets) (and get_cover_letter_text if a letter was written) -> hand the PDF to
+the apply service the user uses -> once they confirm it was submitted, move_application(application_id, "applied").
 Never invent experience. Dates are ISO (YYYY-MM-DD)."""
 
 mcp = MCPServer(name="job-search-assistant", instructions=INSTRUCTIONS)
@@ -227,3 +231,64 @@ def snooze_followup(application_id: int, days: int) -> dict:
         if a is None:
             raise ValueError(f"no application with id {application_id}")
         return _app_dict(tracker.snooze(db, a, days))
+
+
+# ---- application agent and documents (for handing off to an apply service) --
+
+@mcp.tool()
+def run_application_agent(url: str | None = None, text: str | None = None, allow_cover_letter: bool = True) -> dict:
+    """Run the app's own application agent on a job link (or pasted posting text).
+
+    It fetches the posting, scores both resumes, and decides whether to tailor bullets, write a
+    cover letter and add the job to the tracker. Unlike the other tools this one calls the Claude
+    API on the app's key (usually 1-3 cents, capped at the run budget). Returns the verdict, every
+    step, the job, and `generations` ids for get_document_pdf / get_cover_letter_text.
+    """
+    from app.llm import get_llm
+    from app.services import agent
+
+    with SessionLocal() as db:
+        try:
+            rec = agent.run(db, get_llm(), url=url, text=text, allow_cover_letter=allow_cover_letter)
+        except ValueError as e:
+            return {"status": "error", "summary": str(e)}
+        job = db.get(Job, rec.job_id) if rec.job_id else None
+        return {
+            "run_id": rec.id, "status": rec.status, "verdict": rec.verdict, "summary": rec.summary,
+            "cost_usd": rec.cost_usd, "steps": rec.steps, "job": _job_dict(job) if job else None,
+            "generations": rec.generations, "application_id": rec.application_id,
+        }
+
+
+@mcp.tool()
+def get_document_pdf(generation_id: int) -> dict:
+    """The tailored resume (or cover letter) for a generation id, as a base64 PDF.
+
+    Pass `pdf_base64` unchanged to an upload tool that takes a base64 PDF (for example Tsenta's
+    upload-custom-resume). The PDF is one page, built from the user's resume with only the tailored
+    bullets swapped in.
+    """
+    import base64
+
+    from app.models import Generation
+    from app.services.resume_pdf import generation_pdf
+
+    with SessionLocal() as db:
+        gen = db.get(Generation, generation_id)
+        if gen is None:
+            raise ValueError("generation not found")
+        pdf, name, swapped = generation_pdf(db, gen)
+        return {"filename": name, "kind": gen.kind, "bytes": len(pdf), "bullets_swapped": swapped,
+                "warnings": gen.warnings, "pdf_base64": base64.b64encode(pdf).decode()}
+
+
+@mcp.tool()
+def get_cover_letter_text(generation_id: int) -> dict:
+    """Plain text of a stored cover letter, for apply tools that take the letter as text."""
+    from app.models import Generation
+
+    with SessionLocal() as db:
+        gen = db.get(Generation, generation_id)
+        if gen is None or gen.kind != "cover_letter":
+            raise ValueError("no cover letter with that id")
+        return {"text": gen.output.get("letter", ""), "warnings": gen.warnings}

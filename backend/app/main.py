@@ -1,4 +1,3 @@
-import re
 import secrets
 from contextlib import asynccontextmanager
 
@@ -158,22 +157,10 @@ def generation_pdf(gen_id: int, db: Session = Depends(get_db)):
     gen = db.get(Generation, gen_id)
     if gen is None:
         raise HTTPException(404, "generation not found")
-    resume = db.get(Resume, gen.resume_id)
-    job = db.get(Job, gen.job_id)
-    text = resume_file.normalize(resume.text)
-    lines = [ln for ln in text.splitlines() if ln.strip()]
-    owner = lines[0].strip().lstrip("#").strip() if lines else ""
-    if gen.kind == "bullets":
-        swaps = {b["original"].strip(): b["text"].strip()
-                 for b in gen.output.get("bullets", []) if b.get("original") and b.get("text")}
-        tailored, n = resume_pdf.swap_bullets(text, swaps)
-        pdf, label, headers = resume_pdf.resume_pdf(tailored), "Resume", {"X-Bullets-Swapped": str(n)}
-    else:
-        contact = lines[1].strip() if len(lines) > 1 and " | " in lines[1] else ""
-        pdf, label, headers = resume_pdf.letter_pdf(owner, contact, gen.output.get("letter", "")), "Cover_Letter", {}
-    slug = lambda s: re.sub(r"[^A-Za-z0-9]+", "_", s or "").strip("_")[:40]
-    fname = "_".join(p for p in (slug(owner), label, slug(job.company if job else "")) if p) + ".pdf"
-    headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+    pdf, fname, swapped = resume_pdf.generation_pdf(db, gen)
+    headers = {"Content-Disposition": f'attachment; filename="{fname}"'}
+    if swapped is not None:
+        headers["X-Bullets-Swapped"] = str(swapped)
     return Response(content=pdf, media_type="application/pdf", headers=headers)
 
 

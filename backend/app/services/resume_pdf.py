@@ -6,9 +6,12 @@ Deterministic, no model call. Uses the PDF core fonts, so text is mapped to Lati
 import re
 
 from fpdf import FPDF
+from sqlalchemy.orm import Session
+
+from app.models import Generation, Job, Resume
 
 from app.services.resume import _BULLET, _HEADING
-from app.services.resume_file import split_name_line
+from app.services.resume_file import normalize, split_name_line
 
 _ROLE = re.compile(r" \| ")
 _ASCII = str.maketrans({
@@ -107,3 +110,26 @@ def letter_pdf(name: str, contact: str, letter: str) -> bytes:
     for block in re.split(r"\n\s*\n", letter.strip()):
         doc.para(" ".join(block.split()), gap=8)
     return bytes(doc.output())
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "_", s or "").strip("_")[:40]
+
+
+def generation_pdf(db: Session, gen: Generation) -> tuple[bytes, str, int | None]:
+    """(pdf bytes, file name, bullets swapped or None for a letter) for a stored tailoring result."""
+    resume = db.get(Resume, gen.resume_id)
+    job = db.get(Job, gen.job_id)
+    text = normalize(resume.text)
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    owner = lines[0].strip().lstrip("#").strip() if lines else ""
+    if gen.kind == "bullets":
+        swaps = {b["original"].strip(): b["text"].strip()
+                 for b in gen.output.get("bullets", []) if b.get("original") and b.get("text")}
+        tailored, n = swap_bullets(text, swaps)
+        pdf, label, swapped = resume_pdf(tailored), "Resume", n
+    else:
+        contact = lines[1].strip() if len(lines) > 1 and " | " in lines[1] else ""
+        pdf, label, swapped = letter_pdf(owner, contact, gen.output.get("letter", "")), "Cover_Letter", None
+    fname = "_".join(p for p in (_slug(owner), label, _slug(job.company if job else "")) if p) + ".pdf"
+    return pdf, fname, swapped
