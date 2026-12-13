@@ -236,20 +236,24 @@ def snooze_followup(application_id: int, days: int) -> dict:
 # ---- application agent and documents (for handing off to an apply service) --
 
 @mcp.tool()
-def run_application_agent(url: str | None = None, text: str | None = None, allow_cover_letter: bool = True) -> dict:
+def run_application_agent(url: str | None = None, text: str | None = None, allow_cover_letter: bool = True,
+                          auto_apply: bool = False) -> dict:
     """Run the app's own application agent on a job link (or pasted posting text).
 
     It fetches the posting, scores both resumes, and decides whether to tailor bullets, write a
     cover letter and add the job to the tracker. Unlike the other tools this one calls the Claude
     API on the app's key (usually 1-3 cents, capped at the run budget). Returns the verdict, every
     step, the job, and `generations` ids for get_document_pdf / get_cover_letter_text.
+    With auto_apply (and Tsenta connected in the web app) a strong match is also sent to Tsenta;
+    the result then has `approval_url`, where the user approves it. Nothing is sent without that.
     """
     from app.llm import get_llm
     from app.services import agent
 
     with SessionLocal() as db:
         try:
-            rec = agent.run(db, get_llm(), url=url, text=text, allow_cover_letter=allow_cover_letter)
+            rec = agent.run(db, get_llm(), url=url, text=text, allow_cover_letter=allow_cover_letter,
+                            auto_apply=auto_apply)
         except ValueError as e:
             return {"status": "error", "summary": str(e)}
         job = db.get(Job, rec.job_id) if rec.job_id else None
@@ -257,6 +261,7 @@ def run_application_agent(url: str | None = None, text: str | None = None, allow
             "run_id": rec.id, "status": rec.status, "verdict": rec.verdict, "summary": rec.summary,
             "cost_usd": rec.cost_usd, "steps": rec.steps, "job": _job_dict(job) if job else None,
             "generations": rec.generations, "application_id": rec.application_id,
+            "approval_url": rec.approval_url,
         }
 
 

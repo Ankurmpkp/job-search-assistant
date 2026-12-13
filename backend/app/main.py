@@ -1,9 +1,12 @@
+import json
 import secrets
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
+import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,7 +19,7 @@ from app.models import AgentRun, Application, Generation, Job, Resume
 from app.services import chat as chat_svc
 from app.services import tailor as tailor_svc
 from app.services import agent as agent_svc
-from app.services import resume_file, resume_pdf, tracker, triage, usage
+from app.services import resume_file, resume_pdf, tracker, triage, tsenta, usage
 from app.services.resume import upsert_resume
 
 
@@ -59,7 +62,8 @@ async def require_api_token(request: Request, call_next):
     path = request.url.path
     if MCP_TOKEN and path == f"/mcp/{MCP_TOKEN}":
         request.scope["path"] = path + "/"  # accept the connector URL with or without the trailing slash
-    if API_TOKEN and path.startswith("/api/") and path != "/api/health" and request.method != "OPTIONS":
+    open_paths = ("/api/health", "/api/tsenta/callback")  # the OAuth callback is a browser redirect, checked by state
+    if API_TOKEN and path.startswith("/api/") and path not in open_paths and request.method != "OPTIONS":
         given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
         if not secrets.compare_digest(given.encode(), API_TOKEN.encode()):
             return JSONResponse(status_code=401, content={"detail": "missing or wrong API token"})
@@ -171,13 +175,82 @@ def agent_run(body: schemas.AgentRunIn, db: Session = Depends(get_db), llm: LLM 
     """Let the application agent decide what to prepare for one posting, under step and cost caps."""
     try:
         rec = agent_svc.run(db, llm, url=body.url, text=body.text, job_id=body.job_id,
-                            allow_cover_letter=body.allow_cover_letter)
+                            allow_cover_letter=body.allow_cover_letter, auto_apply=body.auto_apply)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     out = schemas.AgentRunOut.model_validate(rec).model_dump()
     out.update(job=db.get(Job, rec.job_id) if rec.job_id else None, fit=rec.fit,
-               generations=rec.generations, application_id=rec.application_id)
+               generations=rec.generations, application_id=rec.application_id, approval_url=rec.approval_url)
     return out
+
+
+# ---- Tsenta (apply service) ---------------------------------------------------
+
+def _redirect_uri(request: Request) -> str:
+    base = get_settings().public_url.rstrip("/") or str(request.base_url).rstrip("/")
+    return f"{base}/api/tsenta/callback"
+
+
+@app.get("/api/tsenta/status")
+def tsenta_status(db: Session = Depends(get_db)):
+    return tsenta.status(db)
+
+
+@app.post("/api/tsenta/connect")
+def tsenta_connect(request: Request, db: Session = Depends(get_db)):
+    try:
+        return {"authorize_url": tsenta.start_connect(db, _redirect_uri(request))}
+    except (tsenta.TsentaError, httpx.HTTPError) as e:
+        raise HTTPException(502, f"could not start the Tsenta connection: {e}") from e
+
+
+@app.get("/api/tsenta/callback", include_in_schema=False)
+def tsenta_callback(code: str = "", state: str = "", error: str = "", db: Session = Depends(get_db)):
+    if error or not code:
+        return RedirectResponse(f"/settings?tsenta=error&reason={quote(error or 'cancelled')}")
+    try:
+        tsenta.finish_connect(db, code, state)
+    except (tsenta.TsentaError, httpx.HTTPError, KeyError) as e:
+        return RedirectResponse(f"/settings?tsenta=error&reason={quote(str(e)[:200])}")
+    return RedirectResponse("/settings?tsenta=connected")
+
+
+@app.post("/api/tsenta/disconnect", status_code=204)
+def tsenta_disconnect(db: Session = Depends(get_db)):
+    tsenta.disconnect(db)
+
+
+@app.post("/api/tsenta/sync")
+def tsenta_sync(db: Session = Depends(get_db)):
+    """Check every application waiting on Tsenta; move sent ones to Applied."""
+    out = []
+    pending = [a for a in db.scalars(select(Application)) if a.external and a.external.get("service") == "tsenta"
+               and a.external.get("application_id") and not a.external.get("final")]
+    for a in pending:
+        try:
+            st = tsenta.application_status(db, a.external["application_id"])
+        except tsenta.NotConnected as e:
+            raise HTTPException(409, str(e)) from e
+        except tsenta.TsentaError as e:
+            out.append({"id": a.id, "error": str(e)})
+            continue
+        ext = dict(a.external, status=st["label"] or st["status"], needs_action=st["needs_action"])
+        if st.get("approval_url"):
+            ext["approval_url"] = st["approval_url"]
+        moved = False
+        if tsenta.is_sent(st):
+            ext["final"] = True
+            if a.stage == "saved":
+                tracker.move(db, a, "applied", "Submitted by Tsenta")
+                moved = True
+        elif tsenta.is_failed(st):
+            ext["final"] = True
+            msg = st["message"] if isinstance(st["message"], str) else json.dumps(st["message"])
+            a.notes = (a.notes + "\n" if a.notes else "") + f"Tsenta: {st['label'] or st['status']}. {msg}".strip()
+        a.external = ext
+        db.commit()
+        out.append({"id": a.id, "status": ext["status"], "moved_to_applied": moved})
+    return {"checked": len(pending), "results": out}
 
 
 @app.get("/api/agent/runs", response_model=list[schemas.AgentRunOut])

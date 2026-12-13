@@ -15,5 +15,6 @@ export class App {
     { path: '/chat', label: 'Assistant' },
     { path: '/usage', label: 'Cost' },
     { path: '/resumes', label: 'Resumes' },
+    { path: '/settings', label: 'Settings' },
   ];
 }

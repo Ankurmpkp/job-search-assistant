@@ -28,7 +28,7 @@ from app.models import AgentRun, Application, Job, Resume
 from app.services import job_fetch, tracker, triage
 from app.services.tailor import job_brief, tailor
 
-ACTIONS = ("tailor_bullets", "write_cover_letter", "add_to_tracker", "finish")
+ACTIONS = ("tailor_bullets", "write_cover_letter", "add_to_tracker", "apply_via_tsenta", "finish")
 
 # Rough upper bound on what one tailoring call costs, for the per-run cap check.
 TAILOR_COST_ESTIMATE = {"tailor_bullets": 0.02, "write_cover_letter": 0.012}
@@ -40,12 +40,17 @@ Actions (pick exactly one per turn):
 - tailor_bullets(resume): rewrite the candidate's most relevant bullets for this job with the larger model (~1-2 cents).
 - write_cover_letter(resume): draft a cover letter with the larger model (~1 cent).
 - add_to_tracker(): save the job to the application tracker as "saved" with the resume to use.
+- apply_via_tsenta(resume): send the tailored resume PDF (and cover letter, if written) to Tsenta, which creates the
+  application and waits for the candidate's approval there. Only after tailor_bullets succeeded, only when auto-apply
+  is on, and only for a verdict of apply. Uses one Tsenta application credit.
 - finish(verdict, summary): stop. verdict is apply, maybe or skip. summary is 1-3 plain sentences for the candidate.
 
 How to decide:
 - Use the fit scores. Best score under 50, or a must-have gap the candidate clearly lacks: finish with skip, spend nothing.
 - 50-69: tailor bullets with the recommended resume, add to tracker, finish with maybe and name the gaps.
 - 70 and up: tailor bullets, add to tracker, finish with apply.
+- With auto-apply on and a best score of 70 or more: tailor_bullets, (cover letter if the rules allow), add_to_tracker,
+  apply_via_tsenta, then finish with apply. Never apply below 70.
 - Write a cover letter only if it is allowed AND (the posting asks for one OR the best score is 80 or more).
 - Use the recommended resume unless another resume scores clearly higher.
 - Never repeat an action that already succeeded. If an action failed, do not retry it; work around it or finish.
@@ -72,11 +77,13 @@ class RunState:
     job: Job
     fit: dict
     allow_cover_letter: bool
+    auto_apply: bool = False
     steps: list[dict] = field(default_factory=list)
     cost: float = 0.0
     done: set[str] = field(default_factory=set)
     generations: dict[str, int] = field(default_factory=dict)
     application_id: int | None = None
+    approval_url: str | None = None
 
 
 def _asks_for_letter(job: Job) -> bool:
@@ -97,6 +104,7 @@ def _state_prompt(st: RunState, steps_left: int, budget_left: float) -> str:
         f"<job>\n{job_brief(st.job)}\nPosting asks for a cover letter: {'yes' if _asks_for_letter(st.job) else 'no'}\n</job>\n"
         f"<fit>\n{fits}\nRecommended resume: {st.fit['recommended_resume']}\n</fit>\n"
         f"Cover letter allowed: {'yes' if st.allow_cover_letter else 'no'}\n"
+        f"Auto-apply via Tsenta: {'on' if st.auto_apply else 'off'}\n"
         f"Actions so far:\n{history}\n"
         f"Steps left: {steps_left}. Run budget left: ${budget_left:.3f}.\n"
         "Choose the next action."
@@ -154,19 +162,73 @@ def _do(db: Session, llm: LLM, st: RunState, d: dict, budget_left: float) -> tup
         st.application_id = app.id
         return f"ok: saved to tracker (follow up on {app.follow_up_on})", 0.0
 
+    if action == "apply_via_tsenta":
+        return _apply_tsenta(db, st, d)
+
     return f"refused: unknown action {action}", 0.0
+
+
+def _ensure_application(db: Session, st: RunState, variant: str | None) -> Application:
+    app = db.get(Application, st.application_id) if st.application_id else None
+    app = app or db.scalar(select(Application).where(Application.job_id == st.job.id))
+    if app is None:
+        app = tracker.create(db, company=st.job.company or "Unknown company", role=st.job.title or "Role",
+                             job_id=st.job.id, resume_variant=variant, notes="Added by the application agent")
+    st.application_id = app.id
+    st.done.add("add_to_tracker")
+    return app
+
+
+def _apply_tsenta(db: Session, st: RunState, d: dict) -> tuple[str, float]:
+    from app.models import Generation
+    from app.services import resume_pdf, tsenta
+
+    if not st.auto_apply:
+        return "refused: auto-apply is off for this run", 0.0
+    if "bullets" not in st.generations:
+        return "refused: tailor_bullets must succeed first", 0.0
+    best = max((f["score"] for f in st.fit["fits"]), default=0)
+    if best < 70:
+        return f"refused: best fit {best} is below the auto-apply threshold of 70", 0.0
+    if not st.job.url:
+        return "refused: no job link to apply to", 0.0
+    gen = db.get(Generation, st.generations["bullets"])
+    if gen.warnings:
+        return f"refused: the tailored bullets have {len(gen.warnings)} fabrication warnings; review them first", 0.0
+    pdf, _, _ = resume_pdf.generation_pdf(db, gen)
+    letter = None
+    if "cover_letter" in st.generations:
+        lg = db.get(Generation, st.generations["cover_letter"])
+        letter = None if lg.warnings else lg.output.get("letter")
+    resume = db.get(Resume, gen.resume_id)
+    app = _ensure_application(db, st, resume.name)
+    if app.external and app.external.get("application_id"):
+        st.done.add("apply_via_tsenta")
+        return "ok: already sent to Tsenta earlier", 0.0
+    try:
+        res = tsenta.apply(db, job_url=st.job.url, pdf=pdf, resume_variant=resume.name, cover_letter=letter)
+    except tsenta.TsentaError as e:
+        return f"failed: {e}", 0.0
+    app.external = {"service": "tsenta", "application_id": res.application_id, "approval_url": res.approval_url,
+                    "status": res.status, "profile": res.profile_name}
+    app.notes = (app.notes + "\n" if app.notes else "") + "Sent to Tsenta; waiting for approval."
+    db.commit()
+    st.done.add("apply_via_tsenta")
+    st.approval_url = res.approval_url
+    return f"ok: Tsenta application created ({res.status}); approve it on Tsenta", 0.0
 
 
 def _failed_run(db: Session, message: str, steps: list[dict]) -> AgentRun:
     rec = AgentRun(job_id=None, status="error", summary=message, steps=steps, cost_usd=0.0)
     db.add(rec)
     db.commit()
-    rec.generations, rec.application_id, rec.fit = {}, None, None
+    rec.generations, rec.application_id, rec.fit, rec.approval_url = {}, None, None, None
     return rec
 
 
 def run(db: Session, llm: LLM, *, url: str | None = None, text: str | None = None, job_id: int | None = None,
-        allow_cover_letter: bool = True, fetcher: job_fetch.Fetcher | None = None) -> AgentRun:
+        allow_cover_letter: bool = True, auto_apply: bool = False,
+        fetcher: job_fetch.Fetcher | None = None) -> AgentRun:
     s = get_settings()
     first_steps: list[dict] = []
     fetched: job_fetch.FetchedJob | None = None
@@ -198,7 +260,10 @@ def run(db: Session, llm: LLM, *, url: str | None = None, text: str | None = Non
             job.url = fetched.apply_url or url
             db.commit()
 
-    st = RunState(job=job, fit=triage.score_job(db, job), allow_cover_letter=allow_cover_letter)
+    if auto_apply:
+        from app.services import tsenta
+        auto_apply = tsenta.status(db)["connected"]
+    st = RunState(job=job, fit=triage.score_job(db, job), allow_cover_letter=allow_cover_letter, auto_apply=auto_apply)
     st.steps.extend(first_steps)
     record = AgentRun(job_id=job.id, status="running", steps=[])
     db.add(record)
@@ -254,5 +319,6 @@ def run(db: Session, llm: LLM, *, url: str | None = None, text: str | None = Non
     db.commit()
     record.generations = dict(st.generations)  # transient, for the response
     record.application_id = st.application_id
+    record.approval_url = st.approval_url
     record.fit = st.fit
     return record

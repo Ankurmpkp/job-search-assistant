@@ -14,7 +14,13 @@ const NEXT: Record<string, string[]> = {
 @Component({
   selector: 'app-tracker',
   template: `
-    <h1>Application tracker</h1>
+    <div class="row" style="justify-content: space-between">
+      <h1>Application tracker</h1>
+      @if (hasTsenta()) {
+        <button class="ghost" (click)="sync()" [disabled]="syncing()">{{ syncing() ? 'Checking Tsenta…' : 'Sync Tsenta status' }}</button>
+      }
+    </div>
+    @if (syncNote()) { <p class="muted">{{ syncNote() }}</p> }
     @if (due().length) {
       <div class="card" style="border-color: var(--warn)">
         <h2>Follow-ups due ({{ due().length }})</h2>
@@ -50,7 +56,13 @@ const NEXT: Record<string, string[]> = {
           <tr>
             <td>{{ a.company }}</td>
             <td>{{ a.role }} @if (a.resume_variant) { <span class="muted">({{ a.resume_variant }})</span> }</td>
-            <td><span class="tag">{{ a.stage }}</span></td>
+            <td><span class="tag">{{ a.stage }}</span>
+              @if (a.external; as x) {
+                <div class="muted">Tsenta: {{ x.status || 'sent' }}
+                  @if (x.approval_url && !x.final) { · <a [href]="x.approval_url" target="_blank" rel="noopener">approve</a> }
+                </div>
+              }
+            </td>
             <td class="muted">{{ a.applied_on ?? '-' }}</td>
             <td class="muted">{{ a.follow_up_on ?? '-' }}</td>
             <td>
@@ -78,8 +90,25 @@ export class TrackerPage {
   role = signal('');
   stage = signal('saved');
   error = signal('');
+  syncing = signal(false);
+  syncNote = signal('');
 
   constructor() { this.load(); }
+
+  hasTsenta() { return this.apps().some((a) => a.external?.service === 'tsenta'); }
+
+  sync() {
+    this.syncing.set(true);
+    this.api.tsentaSync().subscribe({
+      next: (r) => {
+        const moved = r.results.filter((x) => x.moved_to_applied).length;
+        this.syncNote.set(`Checked ${r.checked} Tsenta application(s); ${moved} moved to applied.`);
+        this.syncing.set(false);
+        this.load();
+      },
+      error: (e) => { this.syncing.set(false); this.error.set(errorText(e)); },
+    });
+  }
 
   val(e: Event) { return (e.target as HTMLInputElement).value; }
   reset(e: Event) { (e.target as HTMLSelectElement).value = ''; }

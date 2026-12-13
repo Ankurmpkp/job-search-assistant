@@ -16,6 +16,11 @@ import { Api, AgentRun, errorText, usd } from '../api';
       </div>
       <div class="row" style="margin-top: .5rem">
         <label class="muted"><input type="checkbox" [checked]="letters()" (change)="letters.set(!letters())" /> allow cover letter</label>
+        @if (tsentaConnected()) {
+          <label class="muted"><input type="checkbox" [checked]="autoApply()" (change)="autoApply.set(!autoApply())" /> send strong matches to Tsenta</label>
+        } @else {
+          <a class="muted" routerLink="/settings">Connect Tsenta to apply automatically</a>
+        }
         <button class="ghost" (click)="showPaste.set(!showPaste())">{{ showPaste() ? 'Hide text box' : 'Paste text instead' }}</button>
       </div>
       @if (showPaste()) {
@@ -31,6 +36,9 @@ import { Api, AgentRun, errorText, usd } from '../api';
           <span class="tag">{{ verdictLabel(r) }}</span>
         </div>
         @if (r.summary) { <p>{{ r.summary }}</p> }
+        @if (r.approval_url) {
+          <p class="warnbox">Sent to Tsenta. <a [href]="r.approval_url" target="_blank" rel="noopener"><strong>Approve it on Tsenta</strong></a>; nothing is sent until you do.</p>
+        }
         <p class="muted">{{ r.steps.length }} steps · {{ usd(r.cost_usd) }} · {{ r.status }}</p>
         <ol>
           @for (s of r.steps; track $index) {
@@ -50,8 +58,10 @@ import { Api, AgentRun, errorText, usd } from '../api';
           }
           @if (r.job?.url) { <a [href]="r.job?.url" target="_blank" rel="noopener">Open application page</a> }
           @if (r.application_id) {
-            @if (submitted()) { <span class="tag">Marked applied ✓</span> }
-            @else { <button class="ghost" (click)="markApplied(r.application_id)">I submitted it</button> }
+            @if (!r.approval_url) {
+              @if (submitted()) { <span class="tag">Marked applied ✓</span> }
+              @else { <button class="ghost" (click)="markApplied(r.application_id)">I submitted it</button> }
+            }
             <a routerLink="/tracker">Open tracker</a>
           }
           @if (r.job_id) { <a routerLink="/triage" [queryParams]="{ job: r.job_id }">See triage</a> }
@@ -80,13 +90,18 @@ export class AgentPage {
   showPaste = signal(false);
   submitted = signal(false);
   letters = signal(true);
+  autoApply = signal(true);
+  tsentaConnected = signal(false);
   busy = signal(false);
   error = signal('');
   run = signal<AgentRun | null>(null);
   history = signal<AgentRun[]>([]);
   usd = usd;
 
-  constructor() { this.loadHistory(); }
+  constructor() {
+    this.loadHistory();
+    this.api.tsentaStatus().subscribe((s) => this.tsentaConnected.set(s.connected));
+  }
 
   val(e: Event) { return (e.target as HTMLTextAreaElement).value; }
   loadHistory() { this.api.agentRuns().subscribe((h) => this.history.set(h)); }
@@ -111,7 +126,8 @@ export class AgentPage {
     this.submitted.set(false);
     const text = this.text().trim();
     const url = this.url().trim();
-    this.api.agentRun({ url: url || undefined, text: text.length >= 50 ? text : undefined, allow_cover_letter: this.letters() }).subscribe({
+    this.api.agentRun({ url: url || undefined, text: text.length >= 50 ? text : undefined, allow_cover_letter: this.letters(),
+      auto_apply: this.tsentaConnected() && this.autoApply() }).subscribe({
       next: (r) => { this.run.set(r); this.busy.set(false); this.loadHistory(); },
       error: (e) => { this.error.set(errorText(e)); this.busy.set(false); },
     });

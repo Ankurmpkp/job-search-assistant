@@ -49,6 +49,7 @@ export interface AgentRun {
   fit?: { fits: Fit[]; recommended_resume: string | null } | null;
   generations?: Record<string, number>;
   application_id?: number | null;
+  approval_url?: string | null;
 }
 
 export interface Fit {
@@ -98,6 +99,7 @@ export interface Application {
   applied_on: string | null;
   follow_up_on: string | null;
   notes: string;
+  external?: { service: string; application_id: string; approval_url?: string; status?: string; final?: boolean } | null;
   events: { from_stage: string | null; to_stage: string; note: string; created_at: string }[];
 }
 
@@ -160,10 +162,14 @@ export class Api {
   generationPdf(id: number) {
     return this.http.get(`${this.base}/generations/${id}/pdf`, { responseType: 'blob', observe: 'response' });
   }
-  agentRun(body: { url?: string; text?: string; allow_cover_letter: boolean }) {
+  agentRun(body: { url?: string; text?: string; allow_cover_letter: boolean; auto_apply?: boolean }) {
     return this.http.post<AgentRun>(`${this.base}/agent/run`, body);
   }
   agentRuns() { return this.http.get<AgentRun[]>(`${this.base}/agent/runs`); }
+  tsentaStatus() { return this.http.get<{ connected: boolean; connected_at: string | null }>(`${this.base}/tsenta/status`); }
+  tsentaConnect() { return this.http.post<{ authorize_url: string }>(`${this.base}/tsenta/connect`, {}); }
+  tsentaDisconnect() { return this.http.post<void>(`${this.base}/tsenta/disconnect`, {}); }
+  tsentaSync() { return this.http.post<{ checked: number; results: any[] }>(`${this.base}/tsenta/sync`, {}); }
   deleteResume(name: string) { return this.http.delete<void>(`${this.base}/resumes/${encodeURIComponent(name)}`); }
 
   triage(text: string, url: string | null, use_llm = true) {

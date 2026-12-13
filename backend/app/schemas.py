@@ -116,6 +116,7 @@ class ApplicationOut(BaseModel):
     applied_on: date | None
     follow_up_on: date | None
     notes: str
+    external: dict | None = None
     events: list[EventOut] = []
 
 
@@ -142,6 +143,7 @@ class AgentRunIn(BaseModel):
     text: str | None = Field(default=None, max_length=60000)
     job_id: int | None = None
     allow_cover_letter: bool = True
+    auto_apply: bool = False
 
 
 class AgentRunOut(BaseModel):
@@ -158,3 +160,4 @@ class AgentRunOut(BaseModel):
     fit: dict | None = None
     generations: dict[str, int] = {}
     application_id: int | None = None
+    approval_url: str | None = None

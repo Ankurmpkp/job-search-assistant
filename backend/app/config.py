@@ -50,6 +50,14 @@ class Settings(BaseSettings):
     # Built Angular app to serve from the API (single-container deploys). Unset = API only.
     static_dir: str = ""
 
+    # Public base URL of this app (for OAuth redirects). Empty = taken from the request.
+    public_url: str = ""
+    # Key for encrypting stored integration tokens. Empty = derived from API_TOKEN / MCP_TOKEN.
+    secret_key: str = ""
+
+    # Tsenta (apply service) MCP endpoint, connected with OAuth from the web app.
+    tsenta_mcp_url: str = "https://api.autojobs.me/api/v1/mcp"
+
 
 @lru_cache
 def get_settings() -> Settings:
