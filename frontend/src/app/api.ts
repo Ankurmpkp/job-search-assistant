@@ -27,6 +27,30 @@ export interface Job {
   created_at: string;
 }
 
+export interface AgentStep {
+  thought: string;
+  action: string;
+  resume: string;
+  observation: string;
+  decision_cost_usd: number;
+  action_cost_usd?: number;
+}
+
+export interface AgentRun {
+  id: number;
+  job_id: number | null;
+  status: 'done' | 'stopped' | 'error' | 'running';
+  verdict: '' | 'apply' | 'maybe' | 'skip';
+  summary: string;
+  steps: AgentStep[];
+  cost_usd: number;
+  created_at: string;
+  job?: Job | null;
+  fit?: { fits: Fit[]; recommended_resume: string | null } | null;
+  generations?: Record<string, number>;
+  application_id?: number | null;
+}
+
 export interface Fit {
   resume: string;
   score: number;
@@ -136,6 +160,10 @@ export class Api {
   generationPdf(id: number) {
     return this.http.get(`${this.base}/generations/${id}/pdf`, { responseType: 'blob', observe: 'response' });
   }
+  agentRun(text: string, allow_cover_letter: boolean) {
+    return this.http.post<AgentRun>(`${this.base}/agent/run`, { text, allow_cover_letter });
+  }
+  agentRuns() { return this.http.get<AgentRun[]>(`${this.base}/agent/runs`); }
   deleteResume(name: string) { return this.http.delete<void>(`${this.base}/resumes/${encodeURIComponent(name)}`); }
 
   triage(text: string, url: string | null, use_llm = true) {

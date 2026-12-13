@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     max_tokens_chat: int = 500
 
     chat_history_turns: int = 6
+
+    # Application agent: hard caps per run. The daily budget still applies on top.
+    agent_max_steps: int = 6
+    agent_max_cost_usd: float = 0.05
+    max_tokens_agent_step: int = 300
     cors_origins: str = "http://localhost:4200,http://localhost:8080"
 
     # MCP connector for Claude apps. Disabled unless set. The token is part of the URL

@@ -135,3 +135,25 @@ class ChatOut(BaseModel):
     gate: str
     cost_usd: float
     model: str | None
+
+
+class AgentRunIn(BaseModel):
+    text: str | None = Field(default=None, max_length=60000)
+    job_id: int | None = None
+    allow_cover_letter: bool = True
+
+
+class AgentRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    job_id: int | None
+    status: str
+    verdict: str
+    summary: str
+    steps: list[dict]
+    cost_usd: float
+    created_at: datetime
+    job: JobOut | None = None
+    fit: dict | None = None
+    generations: dict[str, int] = {}
+    application_id: int | None = None

@@ -147,3 +147,18 @@ class LLMCache(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     output: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentRun(Base):
+    """One run of the application agent: every step it chose, what each cost, and the outcome."""
+
+    __tablename__ = "agent_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="running")  # done | stopped | error
+    verdict: Mapped[str] = mapped_column(String(16), default="")  # apply | maybe | skip
+    summary: Mapped[str] = mapped_column(Text, default="")
+    steps: Mapped[list] = mapped_column(JSON, default=list)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

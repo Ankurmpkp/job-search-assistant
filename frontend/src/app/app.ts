@@ -10,6 +10,7 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 export class App {
   readonly links = [
     { path: '/triage', label: 'Triage' },
+    { path: '/agent', label: 'Agent' },
     { path: '/tracker', label: 'Tracker' },
     { path: '/chat', label: 'Assistant' },
     { path: '/usage', label: 'Cost' },

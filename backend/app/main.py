@@ -13,9 +13,10 @@ from app.config import get_settings
 from app.db import Base, engine, get_db
 from app.llm import LLM, BudgetExceeded, LLMError, get_llm
 from app.mcp_server import mcp
-from app.models import Application, Generation, Job, Resume
+from app.models import AgentRun, Application, Generation, Job, Resume
 from app.services import chat as chat_svc
 from app.services import tailor as tailor_svc
+from app.services import agent as agent_svc
 from app.services import resume_file, resume_pdf, tracker, triage, usage
 from app.services.resume import upsert_resume
 
@@ -174,6 +175,24 @@ def generation_pdf(gen_id: int, db: Session = Depends(get_db)):
     fname = "_".join(p for p in (slug(owner), label, slug(job.company if job else "")) if p) + ".pdf"
     headers["Content-Disposition"] = f'attachment; filename="{fname}"'
     return Response(content=pdf, media_type="application/pdf", headers=headers)
+
+
+@app.post("/api/agent/run", response_model=schemas.AgentRunOut)
+def agent_run(body: schemas.AgentRunIn, db: Session = Depends(get_db), llm: LLM = Depends(get_llm)):
+    """Let the application agent decide what to prepare for one posting, under step and cost caps."""
+    try:
+        rec = agent_svc.run(db, llm, text=body.text, job_id=body.job_id, allow_cover_letter=body.allow_cover_letter)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    out = schemas.AgentRunOut.model_validate(rec).model_dump()
+    out.update(job=db.get(Job, rec.job_id) if rec.job_id else None, fit=rec.fit,
+               generations=rec.generations, application_id=rec.application_id)
+    return out
+
+
+@app.get("/api/agent/runs", response_model=list[schemas.AgentRunOut])
+def agent_runs(limit: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+    return list(db.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(limit)))
 
 
 @app.get("/api/jobs/{job_id}/generations", response_model=list[schemas.GenerationOut])
