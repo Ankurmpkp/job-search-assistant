@@ -180,3 +180,6 @@ class Integration(Base):
     name: Mapped[str] = mapped_column(String(32), primary_key=True)
     secret: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+from app import models_prep  # noqa: E402,F401  (registers the daily prep tables)
