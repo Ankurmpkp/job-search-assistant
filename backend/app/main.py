@@ -57,6 +57,8 @@ API_TOKEN = get_settings().api_token.strip()
 @app.middleware("http")
 async def require_api_token(request: Request, call_next):
     path = request.url.path
+    if MCP_TOKEN and path == f"/mcp/{MCP_TOKEN}":
+        request.scope["path"] = path + "/"  # accept the connector URL with or without the trailing slash
     if API_TOKEN and path.startswith("/api/") and path != "/api/health" and request.method != "OPTIONS":
         given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
         if not secrets.compare_digest(given.encode(), API_TOKEN.encode()):
@@ -264,7 +266,9 @@ if _static:
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
-        if path.startswith(("api/", "mcp/")):
+        # Never answer API, connector or discovery paths with the web app: MCP clients probe
+        # /.well-known/oauth-* first, and an HTML 200 there makes them give up on the server.
+        if path.startswith(("api/", "mcp/", ".well-known/")) or path in ("api", "mcp", ".well-known"):
             raise HTTPException(404)
         f = (_root / path).resolve()
         if path and f.is_file() and f.is_relative_to(_root):
