@@ -49,6 +49,14 @@ OPEN = ("new", "hold", "check")
 ACTIVE_STAGES = (Stage.applied.value, Stage.screening.value, Stage.interview.value, Stage.offer.value)
 
 
+STATUS_ORDER = {"new": 0, "check": 1, "hold": 2}
+
+
+def queue_order(items) -> list[PrepItem]:
+    """NEW first (best fit first), then rows to check by hand, then HOLD."""
+    return sorted(items, key=lambda i: (STATUS_ORDER.get(i.status, 3), -(i.fit or 0), i.id))
+
+
 def today_local() -> date:
     return datetime.now(ZoneInfo(get_settings().prep_timezone)).date()
 

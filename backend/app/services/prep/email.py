@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models_prep import PrepCompany, PrepItem, PrepRun
+from app.services.prep.run import queue_order
 
 
 def build(db: Session, rec: PrepRun) -> tuple[str, str, str]:
@@ -26,8 +27,8 @@ def build(db: Session, rec: PrepRun) -> tuple[str, str, str]:
         st = (rec.companies or {}).get(comp.key)
         if st is None:
             continue
-        items = list(db.scalars(select(PrepItem).where(PrepItem.company == comp.key, PrepItem.status.in_(("new", "hold", "check")))
-                                .order_by(PrepItem.status, PrepItem.fit.desc().nulls_last())))
+        items = queue_order(db.scalars(select(PrepItem).where(PrepItem.company == comp.key,
+                                                              PrepItem.status.in_(("new", "hold", "check")))))
         sl = st.get("slots") or {}
         slot_line = (f"Applications: {sl.get('sent', 0)} of {sl['limit']}"
                      f"{' in ' + str(sl['window_days']) + ' days' if sl.get('window_days') else ' open'}, {sl.get('open')} slots left."

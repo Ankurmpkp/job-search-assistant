@@ -72,8 +72,8 @@ def overview(db: Session = Depends(get_db)):
     comps = prep.ensure_companies(db)
     out = []
     for c in comps:
-        items = db.scalars(select(PrepItem).where(PrepItem.company == c.key, PrepItem.status.in_(prep.OPEN))
-                           .order_by(PrepItem.status, PrepItem.fit.desc().nulls_last()))
+        items = prep.queue_order(db.scalars(select(PrepItem).where(PrepItem.company == c.key,
+                                                                    PrepItem.status.in_(prep.OPEN))))
         out.append({"key": c.key, "name": c.name, "enabled": c.enabled, "app_limit": c.app_limit,
                     "window_days": c.window_days, "per_run": c.per_run, "min_fit": c.min_fit,
                     "slots": prep.slots(db, c, today),

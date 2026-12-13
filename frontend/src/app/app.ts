@@ -11,6 +11,7 @@ export class App {
   readonly links = [
     { path: '/triage', label: 'Triage' },
     { path: '/agent', label: 'Agent' },
+    { path: '/prep', label: 'Daily prep' },
     { path: '/tracker', label: 'Tracker' },
     { path: '/chat', label: 'Assistant' },
     { path: '/usage', label: 'Cost' },

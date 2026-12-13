@@ -40,3 +40,23 @@ The container sleeps when idle, so the first request after a pause takes a few s
 2. In the project, add **Database → PostgreSQL**.
 3. On the app service → Variables: add `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`, plus the tokens and backend settings above.
 4. Settings → Networking → Generate Domain. Every push to `main` redeploys.
+
+## Daily prep schedule and email (Cloud Run)
+
+The Daily prep page can run by hand (Run now). To run it every weekday evening, let Cloud Scheduler call it.
+A run reads several careers sites politely (a few seconds between requests), so give the service a longer request timeout first:
+
+```bash
+gcloud run services update job-search-assistant --region us-central1 --timeout 900 \
+  --update-env-vars "PUBLIC_URL=<service-url>,SMTP_USER=<gmail-address>,SMTP_PASSWORD=<gmail-app-password>"
+
+gcloud services enable cloudscheduler.googleapis.com
+gcloud scheduler jobs create http daily-prep --location us-central1 \
+  --schedule "36 19 * * 1-5" --time-zone "America/New_York" \
+  --uri "<service-url>/api/prep/run?trigger=schedule" --http-method POST \
+  --headers "Authorization=Bearer <API_TOKEN>" --attempt-deadline 900s
+```
+
+- `SMTP_PASSWORD` is a Gmail app password (Google Account → Security → 2-Step Verification → App passwords), not your normal password. The list goes to `SMTP_USER` unless `PREP_EMAIL_TO` is set.
+- Test it once with `gcloud scheduler jobs run daily-prep --location us-central1`, then check the Daily prep page.
+- Limits per company (open applications, rolling window, new rows per run, minimum fit) are edited on the page.
