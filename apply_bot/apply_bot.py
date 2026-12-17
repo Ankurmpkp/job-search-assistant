@@ -22,7 +22,6 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -32,6 +31,8 @@ import filler
 
 HERE = Path(__file__).resolve().parent
 BROWSER_DIR = Path.home() / ".job-apply-bot" / "chrome"
+# Kept after a run: a paused form (or a site that uploads on Submit) still needs the file.
+RESUME_DIR = Path.home() / ".job-apply-bot" / "resumes"
 MAX_STEPS = 15
 
 LOGIN_PAGES = {
@@ -159,9 +160,10 @@ def cmd_run(args) -> None:
                 for it in items:
                     print(f"→ {it['company_name']}: {it['title']} ({it['url']})")
                     try:
-                        with tempfile.TemporaryDirectory() as tmp:
-                            resume = app.pdf(it["resume_pdf"], Path(tmp))
-                            outcome, note = apply_one(ctx, it, resume, profile, args.pause_before_submit)
+                        dest = RESUME_DIR / str(it["id"])
+                        dest.mkdir(parents=True, exist_ok=True)
+                        resume = app.pdf(it["resume_pdf"], dest)
+                        outcome, note = apply_one(ctx, it, resume, profile, args.pause_before_submit)
                     except Exception as e:  # report and move on to the next role
                         outcome, note = "failed", f"{type(e).__name__}: {e}"[:500]
                     print(f"  {outcome}: {note}")
