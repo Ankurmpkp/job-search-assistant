@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { Component, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { errorText, usd } from '../api';
 
@@ -33,6 +33,7 @@ export interface PrepCompany {
   window_days: number;
   per_run: number;
   min_fit: number;
+  bot_pause: boolean;
   slots: PrepSlots;
   items: PrepItem[];
 }
@@ -55,7 +56,8 @@ export interface PrepRun {
   email: string;
 }
 
-interface Overview { companies: PrepCompany[]; last_run: PrepRun | null; email_configured: boolean; agent_runs_per_day: number }
+export interface PrepBot { online: boolean; last_seen: string | null; host: string }
+interface Overview { companies: PrepCompany[]; last_run: PrepRun | null; email_configured: boolean; agent_runs_per_day: number; bot?: PrepBot }
 
 @Component({
   selector: 'app-prep',
@@ -71,7 +73,7 @@ interface Overview { companies: PrepCompany[]; last_run: PrepRun | null; email_c
         more than 4 years required and clearance, scores the rest against your resumes, and queues the strong ones within each
         company's limit. The agent prepares a tailored resume for the top {{ data()?.agent_runs_per_day ?? 5 }}, and you get an
         email with the list. Click Approve on the roles you want: the apply bot on your Mac fills and submits those
-        applications with the tailored resume. Nothing is submitted without your Approve.
+        applications with the tailored resume (or stops before Submit, if "I click Submit" is ticked). Nothing is submitted without your Approve.
       </p>
       @if (data()?.last_run; as r) {
         <p style="margin-bottom: 0">
@@ -80,6 +82,14 @@ interface Overview { companies: PrepCompany[]; last_run: PrepRun | null; email_c
           email {{ r.email || 'not sent' }}
         </p>
       } @else { <p class="muted" style="margin-bottom: 0">No runs yet. Click Run now to fill the queue.</p> }
+      @if (data()?.bot; as b) {
+        @if (b.online) {
+          <p class="muted" style="margin-bottom: 0">Apply bot running on {{ b.host || 'your Mac' }} · checked in {{ when(b.last_seen!) }}. Approved roles start within a minute.</p>
+        } @else {
+          <p class="warnbox">The apply bot on your Mac isn't running{{ b.last_seen ? ' (last seen ' + when(b.last_seen) + ')' : '' }}, so approved roles wait.
+            Start it once with <code>python apply_bot.py install</code> in the apply_bot folder; after that it starts at every login.</p>
+        }
+      }
       @if (data() && !data()!.email_configured) {
         <p class="warnbox">The daily email is off: set SMTP_USER and SMTP_PASSWORD (a Gmail app password) on the server.</p>
       }
@@ -91,6 +101,9 @@ interface Overview { companies: PrepCompany[]; last_run: PrepRun | null; email_c
         <div class="row" style="justify-content: space-between">
           <h2 style="margin: 0">{{ c.name }} @if (!c.enabled) { <span class="tag">off</span> }</h2>
           <span>
+            <label class="muted" title="The bot fills the form and leaves Submit to you in its window">
+              <input type="checkbox" style="width: auto" [checked]="c.bot_pause" (change)="setPause(c.key, $any($event.target).checked)" /> I click Submit
+            </label>
             <span class="tag" [class.bad]="c.slots.open === 0">{{ slotText(c.slots) }}</span>
             <button class="ghost" (click)="toggleEdit(c.key)">Limits</button>
           </span>
@@ -175,7 +188,23 @@ export class PrepPage {
   error = signal('');
   usd = usd;
 
-  constructor() { this.load(); }
+  constructor() {
+    this.load();
+    // While the bot has work, refresh so APPROVED → APPLYING → APPLIED / NEEDS YOU shows up without reloading.
+    const t = setInterval(() => { if (this.botBusy()) this.load(); }, 10000);
+    inject(DestroyRef).onDestroy(() => clearInterval(t));
+  }
+
+  botBusy() {
+    return (this.data()?.companies ?? []).some((c) => c.items.some((i) => i.status === 'approved' || i.status === 'applying'));
+  }
+
+  setPause(key: string, bot_pause: boolean) {
+    this.http.patch(`/api/prep/companies/${key}`, { bot_pause }).subscribe({
+      next: () => this.load(),
+      error: (e) => this.error.set(errorText(e)),
+    });
+  }
 
   load() {
     this.http.get<Overview>('/api/prep').subscribe({

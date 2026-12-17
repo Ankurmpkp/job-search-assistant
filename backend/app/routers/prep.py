@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db
 from app.llm import LLM, get_llm
-from app.models_prep import PrepCompany, PrepItem, PrepRun
+from app.models import utcnow
+from app.models_prep import PrepBot, PrepCompany, PrepItem, PrepRun
 from app.services.prep import run as prep
 
 router = APIRouter(prefix="/api/prep", tags=["daily prep"])
@@ -58,6 +59,7 @@ class CompanyPatch(BaseModel):
     window_days: int | None = Field(None, ge=0, le=365)
     per_run: int | None = Field(None, ge=0, le=50)
     min_fit: int | None = Field(None, ge=0, le=100)
+    bot_pause: bool | None = None
 
 
 def _item(db: Session, item_id: int) -> PrepItem:
@@ -77,12 +79,24 @@ def overview(db: Session = Depends(get_db)):
                                                                     PrepItem.status.in_(prep.VISIBLE))))
         out.append({"key": c.key, "name": c.name, "enabled": c.enabled, "app_limit": c.app_limit,
                     "window_days": c.window_days, "per_run": c.per_run, "min_fit": c.min_fit,
-                    "slots": prep.slots(db, c, today),
+                    "bot_pause": c.bot_pause, "slots": prep.slots(db, c, today),
                     "items": [ItemOut.model_validate(i).model_dump(mode="json") for i in items]})
     last = db.scalar(select(PrepRun).order_by(PrepRun.id.desc()))
     s = get_settings()
     return {"companies": out, "last_run": RunOut.model_validate(last).model_dump(mode="json") if last else None,
-            "email_configured": bool(s.smtp_user and s.smtp_password), "agent_runs_per_day": s.prep_agent_runs}
+            "email_configured": bool(s.smtp_user and s.smtp_password), "agent_runs_per_day": s.prep_agent_runs,
+            "bot": _bot(db)}
+
+
+BOT_ONLINE = timedelta(minutes=3)  # the bot asks for work every 30 seconds
+
+
+def _bot(db: Session) -> dict:
+    b = db.get(PrepBot, 1)
+    if b is None:
+        return {"online": False, "last_seen": None, "host": ""}
+    seen = b.last_seen if b.last_seen.tzinfo else b.last_seen.replace(tzinfo=utcnow().tzinfo)
+    return {"online": utcnow() - seen < BOT_ONLINE, "last_seen": seen.isoformat(), "host": b.host}
 
 
 @router.get("/history", response_model=list[ItemOut])
@@ -136,11 +150,21 @@ def unapprove(item_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/apply-queue/claim")
-def claim(limit: int = Query(5, ge=1, le=20), db: Session = Depends(get_db)):
-    """For the apply bot: approved roles to apply to now, with where to download each tailored PDF."""
-    return [{**ItemOut.model_validate(it).model_dump(mode="json"), "company_name": (db.get(PrepCompany, it.company).name
-             if db.get(PrepCompany, it.company) else it.company), "resume_pdf": f"/api/generations/{gid}/pdf"}
-            for it, gid in prep.claim(db, limit)]
+def claim(limit: int = Query(5, ge=1, le=20), host: str = Query("", max_length=128),
+          version: str = Query("", max_length=32), db: Session = Depends(get_db)):
+    """For the apply bot: approved roles to apply to now, with where to download each tailored PDF.
+
+    Each call also tells the page the bot is running."""
+    b = db.get(PrepBot, 1) or PrepBot(id=1)
+    b.last_seen, b.host, b.version = utcnow(), host, version
+    db.add(b)
+    db.commit()
+    out = []
+    for it, gid in prep.claim(db, limit):
+        c = db.get(PrepCompany, it.company)
+        out.append({**ItemOut.model_validate(it).model_dump(mode="json"), "company_name": c.name if c else it.company,
+                    "pause_before_submit": c.bot_pause if c else True, "resume_pdf": f"/api/generations/{gid}/pdf"})
+    return out
 
 
 @router.post("/items/{item_id}/report", response_model=ItemOut)
@@ -172,4 +196,4 @@ def update_company(key: str, body: CompanyPatch, db: Session = Depends(get_db)):
         setattr(c, k, v)
     db.commit()
     return {"key": c.key, "enabled": c.enabled, "app_limit": c.app_limit, "window_days": c.window_days,
-            "per_run": c.per_run, "min_fit": c.min_fit}
+            "per_run": c.per_run, "min_fit": c.min_fit, "bot_pause": c.bot_pause}
