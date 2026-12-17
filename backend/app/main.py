@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.db import Base, engine, get_db
 from app.llm import LLM, BudgetExceeded, LLMError, get_llm
 from app.mcp_server import mcp
+from app.routers import prep as prep_router
 from app.models import AgentRun, Application, Generation, Job, Resume
 from app.services import chat as chat_svc
 from app.services import tailor as tailor_svc
@@ -84,6 +85,9 @@ async def _llm(_, exc: LLMError):
 def health():
     s = get_settings()
     return {"status": "ok", "backend": s.llm_backend, "mcp": bool(s.mcp_token), "auth": bool(s.api_token)}
+
+
+app.include_router(prep_router.router)
 
 
 # ---- resumes -------------------------------------------------------------

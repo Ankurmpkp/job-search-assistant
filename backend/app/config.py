@@ -58,6 +58,22 @@ class Settings(BaseSettings):
     # Tsenta (apply service) MCP endpoint, connected with OAuth from the web app.
     tsenta_mcp_url: str = "https://api.autojobs.me/api/v1/mcp"
 
+    # Daily prep: scan company career sites, queue strong matches, prepare the top ones with the agent.
+    prep_timezone: str = "America/New_York"
+    prep_lookback_days: int = 1  # postings from today and this many days before
+    prep_max_years: int = 4  # drop postings that require more years than this
+    prep_agent_runs: int = 5  # agent runs per daily run (the rest get a Prepare button)
+    prep_detail_cap: int = 60  # most postings read in full per company per run
+    prep_time_budget_s: int = 600  # stop scanning after this long; the rest is picked up next run
+    prep_expire_days: int = 2
+
+    # Email with the daily list (SMTP; for Gmail use an app password). Empty = no email.
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    prep_email_to: str = ""  # defaults to SMTP_USER
+
 
 @lru_cache
 def get_settings() -> Settings:
