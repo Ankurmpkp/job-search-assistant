@@ -234,7 +234,7 @@ def work(app: "App", profile_path: Path, br: Browser, force_pause: bool, signin_
     items = app.claim()
     for it in items:
         profile = json.loads(profile_path.read_text())  # re-read: answers added since the last role count
-        pause = force_pause or bool(it.get("pause_before_submit"))
+        pause = force_pause or bool(it.get("pause_before_submit", True))  # unknown: leave Submit to you
         print(f"→ {it['company_name']}: {it['title']} ({it['url']})" + (" [you click Submit]" if pause else ""),
               flush=True)
         try:
