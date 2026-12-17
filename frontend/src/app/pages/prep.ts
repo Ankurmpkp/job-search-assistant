@@ -15,7 +15,8 @@ export interface PrepItem {
   fit: number | null;
   resume: string | null;
   why: string;
-  status: 'new' | 'hold' | 'check' | 'applied' | 'skipped' | 'expired';
+  status: 'new' | 'hold' | 'check' | 'approved' | 'applying' | 'needs_you' | 'failed' | 'applied' | 'skipped' | 'expired';
+  apply_note: string;
   job_id: number | null;
   agent_run_id: number | null;
   application_id: number | null;
@@ -69,7 +70,8 @@ interface Overview { companies: PrepCompany[]; last_run: PrepRun | null; email_c
         Every weekday evening the app checks Amazon, Microsoft, Apple and Meta for new US roles. It drops roles by title, level,
         more than 4 years required and clearance, scores the rest against your resumes, and queues the strong ones within each
         company's limit. The agent prepares a tailored resume for the top {{ data()?.agent_runs_per_day ?? 5 }}, and you get an
-        email with the list. Nothing is submitted: open the posting, apply on the company's site, then mark it applied.
+        email with the list. Click Approve on the roles you want: the apply bot on your Mac fills and submits those
+        applications with the tailored resume. Nothing is submitted without your Approve.
       </p>
       @if (data()?.last_run; as r) {
         <p style="margin-bottom: 0">
@@ -115,12 +117,21 @@ interface Overview { companies: PrepCompany[]; last_run: PrepRun | null; email_c
                 <td class="muted">{{ it.location }}</td>
                 <td class="muted" style="white-space: nowrap">{{ it.posted_on ?? '' }}</td>
                 <td class="muted">{{ it.why }}</td>
-                <td><span class="tag" [class.good]="it.status === 'new'" [class.warn]="it.status === 'check'">{{ it.status.toUpperCase() }}</span></td>
+                <td>
+                  <span class="tag" [class.good]="it.status === 'new' || it.status === 'approved'"
+                        [class.warn]="it.status === 'check' || it.status === 'needs_you'" [class.bad]="it.status === 'failed'">{{ label(it.status) }}</span>
+                  @if (it.apply_note) { <div class="muted" style="max-width: 18rem">{{ it.apply_note }}</div> }
+                </td>
                 <td style="white-space: nowrap">
                   @if (it.agent_run_id) {
                     <a [routerLink]="['/agent/runs', it.agent_run_id]">Review resume</a>
                   } @else if (it.job_id) {
                     <button class="ghost" (click)="prepare(it)" [disabled]="busyId() === it.id">{{ busyId() === it.id ? 'Preparing…' : 'Prepare' }}</button>
+                  }
+                  @if (it.status === 'approved' || it.status === 'applying') {
+                    <button class="ghost" (click)="act(it, 'unapprove')" [disabled]="busyId() === it.id">Cancel</button>
+                  } @else {
+                    <button (click)="act(it, 'approve')" [disabled]="busyId() === it.id">{{ busyId() === it.id ? 'Working…' : (it.status === 'needs_you' || it.status === 'failed' ? 'Retry' : 'Approve') }}</button>
                   }
                   <button class="ghost" (click)="act(it, 'applied')" [disabled]="busyId() === it.id">I applied</button>
                   <button class="ghost" (click)="act(it, 'skip')" [disabled]="busyId() === it.id">Skip</button>
@@ -128,7 +139,7 @@ interface Overview { companies: PrepCompany[]; last_run: PrepRun | null; email_c
               </tr>
             }
           </table>
-          <p class="muted">Apply on the company's own site. Don't send these through Tsenta: on Amazon it can submit for real.</p>
+          <p class="muted">Approved roles are applied by the apply bot on your Mac (apply_bot/README.md). Don't send these through Tsenta: on Amazon it can submit for real.</p>
         } @else {
           <p class="muted">No roles waiting.</p>
         }
@@ -183,7 +194,11 @@ export class PrepPage {
   }
 
   prepare(it: PrepItem) { this.rowCall(it, 'prepare'); }
-  act(it: PrepItem, what: 'applied' | 'skip') { this.rowCall(it, what); }
+  act(it: PrepItem, what: 'applied' | 'skip' | 'approve' | 'unapprove') { this.rowCall(it, what); }
+
+  label(s: PrepItem['status']) {
+    return ({ needs_you: 'NEEDS YOU', applying: 'APPLYING…', approved: 'APPROVED' } as Record<string, string>)[s] ?? s.toUpperCase();
+  }
 
   private rowCall(it: PrepItem, what: string) {
     this.busyId.set(it.id);

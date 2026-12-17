@@ -43,8 +43,11 @@ class PrepItem(Base):
     fit: Mapped[int | None] = mapped_column(Integer)
     resume: Mapped[str | None] = mapped_column(String(64))
     why: Mapped[str] = mapped_column(Text, default="")
-    # new | hold | check | applied | skipped | expired
+    # Queue: new | hold | check. Apply bot: approved | applying | needs_you | failed.
+    # History: applied | skipped | expired.
     status: Mapped[str] = mapped_column(String(16), default="new", index=True)
+    # What the apply bot last reported (a question it couldn't answer, a CAPTCHA, an error).
+    apply_note: Mapped[str] = mapped_column(Text, default="", server_default="")
     job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
     agent_run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_runs.id", ondelete="SET NULL"))
     application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="SET NULL"))

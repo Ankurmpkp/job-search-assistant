@@ -1,0 +1,29 @@
+{
+  "first_name": "",
+  "last_name": "",
+  "email": "",
+  "phone": "",
+  "city": "",
+  "state": "",
+  "country": "United States",
+  "zip": "",
+  "linkedin": "",
+  "github": "",
+  "website": "",
+  "current_company": "",
+  "current_title": "",
+  "years_experience": "",
+  "school": "",
+  "degree": "",
+  "authorized_to_work_us": "Yes",
+  "needs_sponsorship": "",
+  "willing_to_relocate": "Yes",
+  "earliest_start": "2 weeks",
+  "gender": "Decline to self-identify",
+  "race": "Decline to self-identify",
+  "veteran": "I don't wish to answer",
+  "disability": "I do not want to answer",
+  "answers": {
+    "how did you hear": "Company careers site"
+  }
+}

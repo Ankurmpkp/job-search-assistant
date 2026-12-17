@@ -1,0 +1,259 @@
+"""Fill a job application form from a profile, one page at a time, and say what is left.
+
+Works on any careers site: it reads each field's label, matches it to a profile answer,
+fills it, uploads the resume, and moves through the steps (Apply, Next, Review, Submit).
+It never guesses: a required field it has no answer for stops the run with that question,
+so the answer can be added to profile.json once and reused.
+
+It also stops on sign-in pages, CAPTCHAs and "verify you are human" checks. It does not try
+to get past them; the person handles those in the bot's browser window.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+# Profile key -> label patterns. Order matters: first match wins, so specific before general.
+RULES: list[tuple[str, str]] = [
+    ("first_name", r"first name|given name|legal first"),
+    ("last_name", r"last name|family name|surname|legal last"),
+    ("full_name", r"^(full |legal )?name\b|your name"),
+    ("email", r"e-?mail"),
+    ("phone", r"phone|mobile|cell"),
+    ("linkedin", r"linkedin"),
+    ("github", r"github"),
+    ("website", r"website|portfolio|personal (site|url)"),
+    ("zip", r"zip|postal"),
+    ("city", r"\bcity\b|town"),
+    ("state", r"\bstate\b|province|region"),
+    ("country", r"\bcountry\b"),
+    ("current_company", r"current (company|employer)|most recent (company|employer)"),
+    ("current_title", r"current (job )?title|most recent title"),
+    ("years_experience", r"years of (professional |relevant )?experience"),
+    ("school", r"school|university|college|institution"),
+    ("degree", r"\bdegree\b"),
+    ("needs_sponsorship", r"sponsor|visa|h-?1b"),
+    ("authorized_to_work_us", r"authori[sz]ed to work|legally (eligible|authorized)|eligible to work|work authori[sz]ation"),
+    ("willing_to_relocate", r"relocat"),
+    ("earliest_start", r"start date|earliest.*start|when can you start|notice period"),
+    ("gender", r"gender|\bsex\b"),
+    ("race", r"race|ethnicity|hispanic"),
+    ("veteran", r"veteran"),
+    ("disability", r"disabilit"),
+]
+
+RESUME_LABEL = re.compile(r"resume|résumé|\bcv\b|curriculum", re.I)
+LETTER_LABEL = re.compile(r"cover letter", re.I)
+
+START = re.compile(r"^(apply( now| for this job| to job)?|submit (resume|application)|start (your )?application|i'?m interested)$", re.I)
+NEXT = re.compile(r"^(next|continue|save (and|&) continue|review( application)?|proceed|next step)$", re.I)
+SUBMIT = re.compile(r"^(submit( (my )?application)?|send application|finish|complete application)$", re.I)
+DONE = re.compile(r"(thank you for (applying|your application|your interest)|application (has been |was )?(submitted|received)|"
+                  r"we('ve| have) received your application|successfully (submitted|applied))", re.I)
+CAPTCHA = re.compile(r"(recaptcha|hcaptcha|arkoselabs|funcaptcha|challenges\.cloudflare|captcha)", re.I)
+HUMAN = re.compile(r"(verify (that )?you('re| are) (a )?human|are you a robot|unusual traffic|press (and|&) hold)", re.I)
+
+
+@dataclass
+class Field:
+    kind: str  # text | textarea | select | radio | checkbox | file
+    label: str
+    required: bool
+    handle: object  # locator (or list of radio locators)
+    options: list[str] = field(default_factory=list)
+    filled: bool = False
+
+
+def answer_for(label: str, profile: dict) -> str | None:
+    """Profile answer for a field label, or None. Custom answers win over the built-in rules."""
+    text = " ".join(label.lower().split())
+    for q, a in (profile.get("answers") or {}).items():
+        if q.lower() in text and str(a).strip():
+            return str(a)
+    for key, pat in RULES:
+        if re.search(pat, text):
+            if key == "full_name":
+                v = f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip()
+            else:
+                v = str(profile.get(key, "") or "").strip()
+            return v or None
+    return None
+
+
+def pick_option(answer: str, options: list[str]) -> str | None:
+    """The option matching an answer: exact, then prefix, then contains; Yes/No aware."""
+    a = answer.strip().lower()
+    opts = [(o, o.strip().lower()) for o in options if o.strip()]
+    for o, low in opts:
+        if low == a:
+            return o
+    for o, low in opts:
+        if low.startswith(a) or a.startswith(low):
+            return o
+    if a in ("yes", "no"):
+        for o, low in opts:
+            if re.match(rf"^{a}\b", low):
+                return o
+    for o, low in opts:
+        if a in low:
+            return o
+    if "decline" in a or "not want" in a or "wish to answer" in a or "prefer not" in a:
+        for o, low in opts:
+            if re.search(r"decline|prefer not|not (wish|want) to|don'?t wish", low):
+                return o
+    return None
+
+
+def blocker(page) -> str | None:
+    """A sign-in page, CAPTCHA or human check the bot must not try to pass. None if clear."""
+    try:
+        for f in page.frames:
+            if CAPTCHA.search(f.url or ""):
+                return "a CAPTCHA appeared"
+        body = page.inner_text("body", timeout=5000)[:20000]
+    except Exception:
+        return None
+    if HUMAN.search(body):
+        return "the site asked to verify you're human"
+    if page.locator("input[type=password]:visible").count() > 0:
+        return "the site wants you to sign in"
+    return None
+
+
+JS_FIELDS = r"""
+() => {
+  const vis = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const labelOf = el => {
+    if (el.getAttribute('aria-label')) return el.getAttribute('aria-label');
+    const by = el.getAttribute('aria-labelledby');
+    if (by) return by.split(' ').map(i => (document.getElementById(i) || {}).innerText || '').join(' ');
+    if (el.id) { const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) return l.innerText; }
+    const wrap = el.closest('label'); if (wrap) return wrap.innerText;
+    const fs = el.closest('fieldset'); if (fs && fs.querySelector('legend')) return fs.querySelector('legend').innerText;
+    let p = el.parentElement;
+    for (let i = 0; i < 4 && p; i++, p = p.parentElement) {
+      const t = (p.innerText || '').trim(); if (t && t.length < 300) return t;
+    }
+    return el.getAttribute('placeholder') || el.name || '';
+  };
+  const out = []; let n = 0;
+  for (const el of document.querySelectorAll('input, select, textarea')) {
+    const type = (el.type || el.tagName).toLowerCase();
+    if (['hidden', 'submit', 'button', 'image', 'reset', 'password', 'search'].includes(type)) continue;
+    if (type !== 'file' && !vis(el)) continue;
+    if (el.disabled || el.readOnly) continue;
+    const id = 'jab-' + (n++); el.setAttribute('data-jab', id);
+    const req = el.required || el.getAttribute('aria-required') === 'true' || /\*\s*$/.test(labelOf(el).trim());
+    let group = '';
+    if (type === 'radio') { const fs = el.closest('fieldset,[role=radiogroup]');
+      group = el.name || (fs ? (fs.querySelector('legend') || fs).innerText.slice(0, 200) : id); }
+    const opts = el.tagName === 'SELECT' ? Array.from(el.options).map(o => o.text) : [];
+    const filled = type === 'checkbox' || type === 'radio' ? el.checked :
+                   type === 'file' ? el.files.length > 0 :
+                   el.tagName === 'SELECT' ? el.selectedIndex > 0 || (el.value && !/select|choose/i.test(el.options[el.selectedIndex]?.text || '')) :
+                   !!el.value;
+    let own = '';
+    if (type === 'radio' || type === 'checkbox') {
+      if (el.id) { const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) own = l.innerText; }
+      if (!own && el.closest('label')) own = el.closest('label').innerText;
+      own = own || el.value;
+    }
+    const fs = el.closest('fieldset,[role=radiogroup]');
+    const q = type === 'radio' ? (fs ? ((fs.querySelector('legend') || {}).innerText || fs.getAttribute('aria-label') || '') : '') || labelOf(el) : labelOf(el);
+    out.push({id, type, label: (q || '').trim().slice(0, 300), own: (own || '').trim(), required: !!req, options: opts, filled, group});
+  }
+  return out;
+}
+"""
+
+
+@dataclass
+class StepResult:
+    filled: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)  # required questions with no answer
+    uploaded: bool = False
+
+
+def fill_page(page, profile: dict, resume_path: str | None) -> StepResult:
+    """Fill every visible field the profile can answer. Leaves anything else alone."""
+    res = StepResult()
+    raw = page.evaluate(JS_FIELDS)
+    radios: dict[str, list[dict]] = {}
+    for f in raw:
+        if f["type"] == "radio":
+            radios.setdefault(f["group"], []).append(f)
+            continue
+        loc = page.locator(f'[data-jab="{f["id"]}"]')
+        label = f["label"]
+        if f["type"] == "file":
+            if resume_path and not f["filled"] and (RESUME_LABEL.search(label) or not LETTER_LABEL.search(label)) and not res.uploaded:
+                loc.set_input_files(resume_path)
+                res.uploaded = True
+                res.filled.append("resume upload")
+            continue
+        if f["filled"]:
+            continue
+        ans = answer_for(label, profile)
+        if f["type"] == "checkbox":
+            if re.search(r"(i agree|i acknowledge|i certify|i confirm|terms|privacy|consent)", label, re.I) and f["required"]:
+                res.missing.append(label)  # agreements are the person's to accept
+            elif ans and ans.lower() in ("yes", "true"):
+                loc.check()
+                res.filled.append(label)
+            elif f["required"]:
+                res.missing.append(label)
+            continue
+        if ans is None:
+            if f["required"]:
+                res.missing.append(label)
+            continue
+        if f["type"] == "select-one" or f["options"]:
+            opt = pick_option(ans, f["options"])
+            if opt is None:
+                if f["required"]:
+                    res.missing.append(f"{label} (no option matches '{ans}')")
+                continue
+            loc.select_option(label=opt)
+        else:
+            loc.fill(ans)
+        res.filled.append(label)
+    for group in radios.values():
+        if any(r["filled"] for r in group):
+            continue
+        label = group[0]["label"]
+        ans = answer_for(label, profile)
+        opt = pick_option(ans, [r["own"] for r in group]) if ans else None
+        if opt is None:
+            if any(r["required"] for r in group) or ans:
+                res.missing.append(label)
+            continue
+        target = next(r for r in group if r["own"] == opt)
+        page.locator(f'[data-jab="{target["id"]}"]').check(force=True)
+        res.filled.append(label)
+    return res
+
+
+def find_button(page, pattern: re.Pattern):
+    for role in ("button", "link"):
+        loc = page.get_by_role(role, name=pattern)
+        n = loc.count()
+        for i in range(n):
+            b = loc.nth(i)
+            try:
+                if b.is_visible() and b.is_enabled():
+                    return b
+            except Exception:
+                continue
+    for b in page.locator("input[type=submit]:visible").all():
+        if pattern.search(b.get_attribute("value") or ""):
+            return b
+    return None
+
+
+def done(page) -> bool:
+    try:
+        return bool(DONE.search(page.inner_text("body", timeout=5000)[:20000]))
+    except Exception:
+        return False
