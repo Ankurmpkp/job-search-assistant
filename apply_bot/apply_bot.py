@@ -141,8 +141,10 @@ def apply_one(ctx, item: dict, resume: Path, profile: dict, pause_before_submit:
               signin_wait: float = 0) -> tuple[str, str]:
     """Returns (outcome, note): applied | needs_you | failed."""
     page = ctx.new_page()
-    page.goto(start_url(item["url"]), wait_until="domcontentloaded", timeout=60000)
+    resp = page.goto(start_url(item["url"]), wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(2500)
+    if filler.job_gone(page, resp.status if resp else None):
+        return "failed", "This job is no longer posted (the page is gone). Click Skip."
     log: list[str] = []
     uploaded = False
     signed_in = False
@@ -168,7 +170,7 @@ def apply_one(ctx, item: dict, resume: Path, profile: dict, pause_before_submit:
             qs = "; ".join(dict.fromkeys(m.split("\n")[0][:120] for m in step.missing))
             return "needs_you", (f"Paused on questions the profile doesn't answer: {qs}. Add answers to profile.json "
                                  "(under \"answers\") and click Approve again, or finish it in the bot's window.")
-        submit = filler.find_button(page, filler.SUBMIT)
+        submit = filler.find_submit(page)
         if submit is not None:
             if pause_before_submit:
                 return "needs_you", "Filled and ready. Check the form in the bot's window and click Submit yourself."
@@ -178,7 +180,8 @@ def apply_one(ctx, item: dict, resume: Path, profile: dict, pause_before_submit:
                 return "applied", "Submitted by the apply bot."
             log.append("clicked submit")
             continue
-        nxt = filler.find_button(page, filler.NEXT) or filler.find_button(page, filler.START)
+        nxt = (filler.find_button(page, filler.NEXT) or filler.find_button(page, filler.START)
+               or filler.find_start_link(page))
         if nxt is None:
             return "needs_you", "Paused: couldn't find the next button on this page. Finish it in the bot's window."
         nxt.click()
@@ -234,7 +237,7 @@ def work(app: "App", profile_path: Path, br: Browser, force_pause: bool, signin_
     items = app.claim()
     for it in items:
         profile = json.loads(profile_path.read_text())  # re-read: answers added since the last role count
-        pause = force_pause or bool(it.get("pause_before_submit"))
+        pause = force_pause or bool(it.get("pause_before_submit", True))  # unknown: leave Submit to you
         print(f"→ {it['company_name']}: {it['title']} ({it['url']})" + (" [you click Submit]" if pause else ""),
               flush=True)
         try:

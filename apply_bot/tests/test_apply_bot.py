@@ -151,3 +151,18 @@ def test_service_work_follows_the_site_pause_setting(site, chrome, profile, tmp_
     assert apply_bot.work(FakeApp(True), path, br, False, 0) == 1
     assert apply_bot.work(FakeApp(False), path, br, False, 0) == 1
     assert reports == ["needs_you", "applied"]
+
+
+def test_apple_submit_resume_link_opens_the_form_and_its_submit_button_honours_the_pause(site, chrome, profile):
+    prof, pdf = profile
+    out, note = apply_bot.apply_one(chrome.new_context(), {"url": site + "/apple_job.html"}, pdf, prof, True)
+    assert out == "needs_you" and "Submit yourself" in note, note
+    out, note = apply_bot.apply_one(chrome.new_context(), {"url": site + "/apple_job.html"}, pdf, prof, False)
+    assert out == "applied", note
+
+
+def test_a_job_that_was_taken_down_says_so(site, chrome, profile):
+    prof, pdf = profile
+    for url in ("/gone.html", "/missing-page.html"):  # says it's gone; real 404
+        out, note = apply_bot.apply_one(chrome.new_context(), {"url": site + url}, pdf, prof, True)
+        assert out == "failed" and "no longer posted" in note, note

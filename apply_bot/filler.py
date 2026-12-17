@@ -46,11 +46,19 @@ RULES: list[tuple[str, str]] = [
 RESUME_LABEL = re.compile(r"resume|résumé|\bcv\b|curriculum", re.I)
 LETTER_LABEL = re.compile(r"cover letter", re.I)
 
-START = re.compile(r"^(apply( now| for this job| to job)?|submit (resume|application)|start (your )?application|i'?m interested)$", re.I)
+# Sites add the job title to a button's accessible name ("Submit Resume: Software Engineer 200699081"), so a colon and
+# anything after it is allowed.
+START = re.compile(r"^(apply( now| for this job| to job)?|start (your )?application|i'?m interested)(:.*)?$", re.I)
+# Apple's job page opens the form with a "Submit Resume" link to /apply/. Only a link to an apply page counts as a start
+# button; a "Submit Resume" button inside a form is the final submit (SUBMIT), which the pause setting covers.
+START_LINK = re.compile(r"^submit (resume|application)(:.*)?$", re.I)
 NEXT = re.compile(r"^(next|continue|save (and|&) continue|review( application)?|proceed|next step)$", re.I)
-SUBMIT = re.compile(r"^(submit( (my )?application)?|send application|finish|complete application)$", re.I)
+SUBMIT = re.compile(r"^(submit( (my )?(application|resume))?|send application|finish|complete application)(:.*)?$", re.I)
 DONE = re.compile(r"(thank you for (applying|your application|your interest)|application (has been |was )?(submitted|received)|"
                   r"we('ve| have) received your application|successfully (submitted|applied))", re.I)
+GONE = re.compile(r"(no job details found|job (is )?no longer (available|posted|open|accepting)|"
+                  r"(this|the) (job|position|role|posting) (has been|was|is) (closed|removed|filled|expired|no longer)|"
+                  r"no longer accepting applications|page (you('re| are) looking for )?(was )?not found)", re.I)
 CAPTCHA = re.compile(r"(recaptcha|hcaptcha|arkoselabs|funcaptcha|challenges\.cloudflare|captcha)", re.I)
 # Hosts whose pages are sign-in steps even without a password box (Amazon's first step only asks for an email or
 # alias and has a "Continue" button the bot would otherwise take for Next).
@@ -298,8 +306,8 @@ def fill_page(page, profile: dict, resume_path: str | None) -> StepResult:
     return res
 
 
-def find_button(page, pattern: re.Pattern):
-    for role in ("button", "link"):
+def find_button(page, pattern: re.Pattern, roles=("button", "link")):
+    for role in roles:
         loc = page.get_by_role(role, name=pattern)
         n = loc.count()
         for i in range(n):
@@ -312,6 +320,34 @@ def find_button(page, pattern: re.Pattern):
     for b in page.locator("input[type=submit]:visible").all():
         if pattern.search(b.get_attribute("value") or ""):
             return b
+    return None
+
+
+def job_gone(page, status: int | None) -> bool:
+    """The posting was taken down: a 404/410, or the page says so."""
+    if status in (404, 410):
+        return True
+    try:
+        return bool(GONE.search(page.inner_text("body", timeout=5000)[:5000]))
+    except Exception:
+        return False
+
+
+def find_submit(page):
+    """The form's final submit button. Buttons only: a link named "Submit Resume" opens a form, it doesn't send one."""
+    return find_button(page, SUBMIT, roles=("button",))
+
+
+def find_start_link(page):
+    """A "Submit Resume" style link that opens the application form (its href goes to an apply page)."""
+    loc = page.get_by_role("link", name=START_LINK)
+    for i in range(loc.count()):
+        b = loc.nth(i)
+        try:
+            if b.is_visible() and "/apply" in (b.evaluate("e => e.href || ''") or ""):
+                return b
+        except Exception:
+            continue
     return None
 
 
