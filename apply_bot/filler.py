@@ -16,8 +16,6 @@ from dataclasses import dataclass, field
 
 # Profile key -> label patterns. Order matters: first match wins, so specific before general.
 RULES: list[tuple[str, str]] = [
-    # "Authorized ... without sponsorship" is the opposite of "needs sponsorship"; it must come before both.
-    ("without_sponsorship", r"without (the need for |requiring |needing )?(\w+ )?(visa |employer |employment )?sponsor"),
     ("first_name", r"first name|given name|legal first"),
     ("last_name", r"last name|family name|surname|legal last"),
     ("full_name", r"^(full |legal )?name\b|your name"),
@@ -67,22 +65,42 @@ class Field:
     filled: bool = False
 
 
+SPONSOR = re.compile(r"sponsor|\bvisa\b|h-?1b")
+NEGATED = re.compile(r"without|no need|not (need|require)|do not|don'?t|never|free of")
+NEEDS = re.compile(r"(will|would|do|does|now or in the future).{0,60}(require|need)|require.{0,30}sponsor|need.{0,30}sponsor")
+
+
+def sponsorship_answer(text: str, profile: dict) -> str | None:
+    """Questions about sponsorship are answered from both work answers, or not at all.
+
+    "Do you need sponsorship?" -> needs_sponsorship. "Authorized ... without / with no need for sponsorship?"
+    -> Yes only if authorized and no sponsorship needed. Any other wording -> None, so the bot pauses."""
+    auth = str(profile.get("authorized_to_work_us", "")).strip().lower()
+    need = str(profile.get("needs_sponsorship", "")).strip().lower()
+    if need not in ("yes", "no"):
+        return None
+    if NEGATED.search(text):
+        if auth not in ("yes", "no"):
+            return None
+        return "Yes" if auth == "yes" and need == "no" else "No"
+    if NEEDS.search(text):
+        return need.capitalize()
+    return None
+
+
 def answer_for(label: str, profile: dict) -> str | None:
     """Profile answer for a field label, or None. Custom answers win over the built-in rules."""
     text = " ".join(label.lower().split())
     for q, a in (profile.get("answers") or {}).items():
         if q.lower() in text and str(a).strip():
             return str(a)
+    if SPONSOR.search(text):
+        return sponsorship_answer(text, profile)
     for key, pat in RULES:
         if re.search(pat, text):
             if key == "full_name":
                 v = f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip()
-            elif key == "without_sponsorship":
-                auth = str(profile.get("authorized_to_work_us", "")).strip().lower()
-                need = str(profile.get("needs_sponsorship", "")).strip().lower()
-                if auth not in ("yes", "no") or need not in ("yes", "no"):
-                    return None  # unknown: pause and ask
-                v = "Yes" if auth == "yes" and need == "no" else "No"
+
             else:
                 v = str(profile.get(key, "") or "").strip()
             return v or None

@@ -78,7 +78,12 @@ def test_work_authorization_questions_follow_the_profile():
     assert filler.answer_for("Will you now or in the future require visa sponsorship?", p) == "Yes"
     for q in ("Are you authorized to work in the US without sponsorship?",
               "Can you work in the U.S. without the need for visa sponsorship?",
-              "Are you eligible to work without requiring employer sponsorship now or in the future?"):
+              "Are you eligible to work without requiring employer sponsorship now or in the future?",
+              "Are you legally authorized to work in the US and do not require sponsorship?",
+              "I am eligible to work in the US with no need for visa sponsorship"):
         assert filler.answer_for(q, p) == "No", q
     assert filler.answer_for("Authorized to work without sponsorship?", {"authorized_to_work_us": "Yes", "needs_sponsorship": "No"}) == "Yes"
     assert filler.answer_for("Authorized to work without sponsorship?", {"authorized_to_work_us": "Yes"}) is None
+    # A sponsorship question it can't read clearly is left for the person.
+    assert filler.answer_for("Sponsorship status", p) is None
+    assert filler.answer_for("What type of visa do you hold?", p) is None
