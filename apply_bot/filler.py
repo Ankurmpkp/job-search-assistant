@@ -52,6 +52,12 @@ SUBMIT = re.compile(r"^(submit( (my )?application)?|send application|finish|comp
 DONE = re.compile(r"(thank you for (applying|your application|your interest)|application (has been |was )?(submitted|received)|"
                   r"we('ve| have) received your application|successfully (submitted|applied))", re.I)
 CAPTCHA = re.compile(r"(recaptcha|hcaptcha|arkoselabs|funcaptcha|challenges\.cloudflare|captcha)", re.I)
+# Hosts whose pages are sign-in steps even without a password box (Amazon's first step only asks for an email or
+# alias and has a "Continue" button the bot would otherwise take for Next).
+SIGNIN_URL = re.compile(r"^https?://([^/]*\.)?(atoz-login\.amazon\.work|passport\.amazon\.jobs|idp\.amazon\.work|"
+                        r"login\.microsoftonline\.com|login\.live\.com|accounts\.google\.com|idmsa\.apple\.com|"
+                        r"appleid\.apple\.com)(/|$)|^https?://account\.amazon\.jobs/[^?#]*login|"
+                        r"^https?://(www\.)?(facebook|metacareers)\.com/login", re.I)
 HUMAN = re.compile(r"(verify (that )?you('re| are) (a )?human|are you a robot|unusual traffic|press (and|&) hold)", re.I)
 
 
@@ -150,6 +156,19 @@ def visible_captcha(page) -> bool:
     return False
 
 
+SIGNIN = "the site wants you to sign in"
+
+
+def signin_page(page) -> bool:
+    """A sign-in step: a known login host, or any page with a visible password box."""
+    if SIGNIN_URL.search(page.url or ""):
+        return True
+    try:
+        return page.locator("input[type=password]:visible").count() > 0
+    except Exception:
+        return False
+
+
 def blocker(page) -> str | None:
     """A sign-in page, CAPTCHA or human check the bot must not try to pass. None if clear."""
     try:
@@ -160,8 +179,8 @@ def blocker(page) -> str | None:
         return None
     if HUMAN.search(body):
         return "the site asked to verify you're human"
-    if page.locator("input[type=password]:visible").count() > 0:
-        return "the site wants you to sign in"
+    if signin_page(page):
+        return SIGNIN
     return None
 
 

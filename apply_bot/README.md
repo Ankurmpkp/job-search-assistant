@@ -24,6 +24,11 @@ open -na "Google Chrome" --args --user-data-dir="$HOME/.job-apply-bot/chrome" ht
 The first time, macOS may ask to let Chrome use "Chrome Safe Storage" in your keychain: allow it, so the bot and
 normal Chrome can share the sign-ins.
 
+Amazon logs you out when the browser closes, so signing in ahead of time doesn't stick. During `run`, when a
+site shows a sign-in page the bot waits (10 minutes by default, `--signin-wait MIN`, 0 to pause instead) for
+you to sign in in its own window, then carries on there. Use Amazon's email option, not Google. Amazon roles
+open on `atoz.amazon`, because `amazon.jobs` job links go through an employee login in a fresh browser.
+
 `profile.json` and `.env` stay on your Mac (they are git-ignored). Sign-ins live in the bot's own
 Chrome profile under `~/.job-apply-bot/`, so no password is saved by the bot or the app.
 

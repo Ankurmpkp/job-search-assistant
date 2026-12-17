@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -89,20 +90,67 @@ def browser(p):
         return p.chromium.launch_persistent_context(**kw)
 
 
-def apply_one(ctx, item: dict, resume: Path, profile: dict, pause_before_submit: bool) -> tuple[str, str]:
+AMAZON_JOB = re.compile(r"amazon\.jobs/(?:[a-z]{2}(?:-[a-z]{2})?/)?jobs/(\d+)", re.I)
+
+
+def start_url(url: str) -> str:
+    """Where the bot opens a role. Amazon now sends amazon.jobs job links through an employee login in a fresh
+    browser; the same job on atoz.amazon has an Apply button for candidates."""
+    m = AMAZON_JOB.search(url)
+    return f"https://atoz.amazon/en-us/jobs/job/{m.group(1)}" if m else url
+
+
+def current(ctx, page):
+    """The tab the site is on now: the Apply button or a sign-in can open a new one."""
+    if len(ctx.pages) > 0 and ctx.pages[-1] is not page and ctx.pages[-1].url not in ("about:blank", ""):
+        page = ctx.pages[-1]
+        page.wait_for_load_state("domcontentloaded")
+    return page
+
+
+def wait_for_signin(ctx, page, minutes: float):
+    """Let the person sign in in the bot's own window, then carry on there. Returns the page, or None on timeout.
+
+    Amazon's login lasts only as long as the browser is open, so signing in ahead of time doesn't stick."""
+    if minutes <= 0:
+        return None
+    print(f"  Sign in in the bot's browser window (I'll wait up to {minutes:g} min). Don't close the window.")
+    deadline = time.time() + minutes * 60
+    while time.time() < deadline:
+        page.wait_for_timeout(3000)
+        try:
+            page = current(ctx, page)
+            if not filler.signin_page(page):
+                page.wait_for_timeout(3000)  # let the site redirect back to the job
+                page = current(ctx, page)
+                if not filler.signin_page(page):
+                    return page
+        except Exception:
+            continue
+    return None
+
+
+def apply_one(ctx, item: dict, resume: Path, profile: dict, pause_before_submit: bool,
+              signin_wait: float = 0) -> tuple[str, str]:
     """Returns (outcome, note): applied | needs_you | failed."""
     page = ctx.new_page()
-    page.goto(item["url"], wait_until="domcontentloaded", timeout=60000)
+    page.goto(start_url(item["url"]), wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(2500)
     log: list[str] = []
     uploaded = False
+    signed_in = False
     for _ in range(MAX_STEPS):
-        if len(ctx.pages) > 0 and ctx.pages[-1] is not page and ctx.pages[-1].url not in ("about:blank", ""):
-            page = ctx.pages[-1]  # the Apply button opened a new tab
-            page.wait_for_load_state("domcontentloaded")
+        page = current(ctx, page)
         if filler.done(page):
             return "applied", "Submitted by the apply bot. " + "; ".join(log[-3:])
         why = filler.blocker(page)
+        if why == filler.SIGNIN and not signed_in:
+            signed_in = True  # wait once per role; a second sign-in page means something else is wrong
+            back = wait_for_signin(ctx, page, signin_wait)
+            if back is not None:
+                page = back
+                log.append("you signed in")
+                continue
         if why:
             return "needs_you", f"Paused: {why}. Finish it in the apply bot's browser window, then click I applied."
         step = filler.fill_page(page, profile, None if uploaded else str(resume))
@@ -166,7 +214,8 @@ def cmd_run(args) -> None:
                         dest = RESUME_DIR / str(it["id"])
                         dest.mkdir(parents=True, exist_ok=True)
                         resume = app.pdf(it["resume_pdf"], dest)
-                        outcome, note = apply_one(ctx, it, resume, profile, args.pause_before_submit)
+                        wait = args.signin_wait if sys.stdin.isatty() else 0
+                        outcome, note = apply_one(ctx, it, resume, profile, args.pause_before_submit, wait)
                     except Exception as e:  # report and move on to the next role
                         outcome, note = "failed", f"{type(e).__name__}: {e}"[:500]
                     print(f"  {outcome}: {note}")
@@ -189,6 +238,8 @@ def main() -> None:
     r = sub.add_parser("run", help="apply to the roles approved on the Daily prep page")
     r.add_argument("--watch", type=int, default=0, metavar="MIN", help="keep checking every MIN minutes")
     r.add_argument("--pause-before-submit", action="store_true", help="fill forms but leave Submit to you")
+    r.add_argument("--signin-wait", type=float, default=10, metavar="MIN",
+                   help="minutes to wait for you to sign in in the bot's window (0: pause the role instead)")
     r.add_argument("--keep-open", action="store_true", help="don't ask before closing the browser")
     r.set_defaults(fn=cmd_run)
     a = ap.parse_args()

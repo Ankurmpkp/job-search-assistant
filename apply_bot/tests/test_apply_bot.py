@@ -98,3 +98,26 @@ def test_background_recaptcha_is_ignored_but_a_challenge_stops(site, chrome):
     assert filler.blocker(page) == "a CAPTCHA appeared"
     page.goto(site + "/turnstile.html")  # 65px checkbox inside a nested frame
     assert filler.blocker(page) == "a CAPTCHA appeared"
+
+
+def test_waits_for_you_to_sign_in_then_carries_on(site, chrome, profile):
+    prof, pdf = profile
+    prof["needs_sponsorship"] = "No"
+    out, note = apply_bot.apply_one(chrome.new_context(), {"url": site + "/signin_then_job.html"}, pdf, prof, False,
+                                    signin_wait=1)
+    assert out == "applied", note
+
+
+def test_amazon_links_open_on_atoz_and_its_logins_count_as_sign_in():
+    import filler
+    assert apply_bot.start_url("https://www.amazon.jobs/en/jobs/3012345/software-dev-engineer") == \
+        "https://atoz.amazon/en-us/jobs/job/3012345"
+    assert apply_bot.start_url("https://amazon.jobs/jobs/3012345") == "https://atoz.amazon/en-us/jobs/job/3012345"
+    assert apply_bot.start_url("https://jobs.apple.com/en-us/details/200") == "https://jobs.apple.com/en-us/details/200"
+    for u in ("https://atoz-login.amazon.work/?x=1", "https://passport.amazon.jobs/start",
+              "https://account.amazon.jobs/en-US/login", "https://login.microsoftonline.com/common/oauth2",
+              "https://idmsa.apple.com/appleauth/auth/signin", "https://www.metacareers.com/login/"):
+        assert filler.SIGNIN_URL.search(u), u
+    for u in ("https://atoz.amazon/en-us/jobs/job/3012345", "https://apply.careers.microsoft.com/careers/job/1",
+              "https://jobs.apple.com/en-us/details/200", "https://www.metacareers.com/jobs/1/"):
+        assert not filler.SIGNIN_URL.search(u), u
