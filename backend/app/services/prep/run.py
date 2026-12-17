@@ -141,16 +141,13 @@ def scan_company(db: Session, llm: LLM, src: Source, comp: PrepCompany, today: d
     seen |= set(db.scalars(select(PrepItem.external_id).where(PrepItem.company == comp.key)))
 
     if comp.key == "meta" and not seen:
-        # First Meta run: the sitemap lists every open role. Treat old ones as already seen and only
-        # look at roles the sitemap says changed inside the lookback window.
-        fresh = [p for p in postings if p.posted_on and p.posted_on >= since]
-        fresh_ids = {p.external_id for p in fresh}
+        # First Meta run: the sitemap lists every open role (over a thousand) with no posting date, so
+        # record them all as a baseline. Every later run reads only ids that were not there before.
         for p in postings:
-            if p.external_id not in fresh_ids:
-                _mark_seen(db, comp.key, p.external_id, "baseline")
+            _mark_seen(db, comp.key, p.external_id, "baseline")
         db.commit()
-        st["baseline"] = len(postings) - len(fresh)
-        postings = fresh
+        st["baseline"] = len(postings)
+        postings = []
 
     new = [p for p in postings if p.external_id not in seen]
     st["new"] = len(new)

@@ -60,7 +60,7 @@ class Settings(BaseSettings):
 
     # Daily prep: scan company career sites, queue strong matches, prepare the top ones with the agent.
     prep_timezone: str = "America/New_York"
-    prep_lookback_days: int = 1  # postings from today and this many days before
+    prep_lookback_days: int = 3  # postings from today and this many days before (covers weekends; seen ids are skipped)
     prep_max_years: int = 4  # drop postings that require more years than this
     prep_agent_runs: int = 5  # agent runs per daily run (the rest get a Prepare button)
     prep_detail_cap: int = 60  # most postings read in full per company per run
