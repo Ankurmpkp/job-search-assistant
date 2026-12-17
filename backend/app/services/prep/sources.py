@@ -136,11 +136,22 @@ class Microsoft(Source):
     key, name = "microsoft", "Microsoft"
     pause = 3.0
     QUERIES = ("software engineer", "site reliability engineer")
+    HOME = "https://apply.careers.microsoft.com/careers"
     SEARCH = "https://apply.careers.microsoft.com/api/pcsx/search"
     DETAIL = "https://apply.careers.microsoft.com/api/pcsx/position_details"
     H = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
 
+    def _start_session(self) -> None:
+        """The API answers 429 "Please try again later" to calls without the cookies its search page sets,
+        so load the page once first; the client keeps the cookies for the API calls."""
+        try:
+            self.f.request("GET", self.HOME, headers={"User-Agent": BROWSER_UA, "Accept": "text/html"},
+                           params={"query": "software engineer", "location": "United States", "sort_by": "timestamp"})
+        except FetchError:
+            pass  # the search call below reports the real error if the API still refuses
+
     def list_postings(self, since: date) -> list[Posting]:
+        self._start_session()
         cutoff = datetime.combine(since, datetime.min.time(), tzinfo=timezone.utc).timestamp() - 5 * 3600
         out: dict[str, Posting] = {}
         for q in self.QUERIES:
@@ -200,8 +211,10 @@ class Apple(Source):
             for page in range(1, 15):
                 if self.pause:
                     time.sleep(self.pause)
+                # Without "format" the API answers 200 with zero results.
                 body = {"query": q, "filters": {"locations": ["postLocation-USA"]}, "page": page,
-                        "locale": "en-us", "sort": "newest"}
+                        "locale": "en-us", "sort": "newest",
+                        "format": {"longDate": "MMMM D, YYYY", "mediumDate": "MMM D, YYYY"}}
                 resp = self.f.request("POST", f"{self.BASE}/api/v1/search", headers=h, content=json.dumps(body))
                 try:
                     d = resp.json()
@@ -242,7 +255,7 @@ class Apple(Source):
         p.text = _text(d.get("jobSummary", ""), d.get("description", ""), d.get("responsibilities", ""),
                        "Minimum qualifications\n" + d.get("minimumQualifications", ""),
                        "Preferred qualifications\n" + d.get("preferredQualifications", ""))
-        lvl = re.search(r"\bICT\s?(\d)\b", json.dumps(d))
+        lvl = re.search(r"\bICT\s?(\d)\b", d.get("highJobTitle") or "") or re.search(r"\bICT\s?(\d)\b", json.dumps(d))
         if lvl:
             p.meta["level"] = f"ICT{lvl.group(1)}"
         return p
@@ -251,7 +264,12 @@ class Apple(Source):
 # ---- Meta --------------------------------------------------------------------
 
 class Meta(Source):
-    """Meta's search page is script-rendered, so new job ids come from its sitemap and details from JSON-LD."""
+    """Meta's search page is script-rendered, so new job ids come from its sitemap and details from JSON-LD.
+
+    The sitemap lists every open role at /profile/job_details/<id>/, and every <lastmod> is the time the
+    sitemap was built, so it says nothing about when a role was posted. New roles are found by id instead:
+    the first run records every id as a baseline (see run.scan_company) and later runs read only new ids.
+    """
 
     key, name = "meta", "Meta"
     pause = 1.0
@@ -269,11 +287,11 @@ class Meta(Source):
                 continue
             loc = next((c.text for c in url if c.tag.endswith("loc")), "") or ""
             lastmod = next((c.text for c in url if c.tag.endswith("lastmod")), "") or ""
-            m = re.search(r"/jobs/(\d+)", loc)
+            m = re.search(r"/(?:jobs|job_details)/(\d+)", loc)
             if not m:
                 continue
             out.append(Posting(company=self.key, external_id=m.group(1), title="", url=loc.strip(),
-                               posted_on=_parse_date(lastmod)))
+                               posted_on=None, meta={"lastmod": lastmod}))
         return out
 
     def detail(self, p: Posting) -> Posting:
