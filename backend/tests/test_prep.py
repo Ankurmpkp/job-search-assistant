@@ -201,8 +201,14 @@ def test_microsoft_parses_search_and_details():
                                       "locations": ["Redmond, Washington, United States"], "postedTs": ts}]}}
     detail = {"data": {"jobDescription": "<p>Software Engineering IC3</p><p>Required Qualifications:</p>"
                                          "<ul><li>Bachelor's and 2+ years</li></ul><p>Preferred Qualifications</p>"}}
-    s = src.Microsoft(_fetcher({"pcsx/search": httpx.Response(200, json=search),
-                                "position_details": httpx.Response(200, json=detail)}), pause=0)
+    def api(resp):
+        def handler(req):  # like the real API: 429 without the session cookie from the search page
+            return resp if "sess=1" in req.headers.get("cookie", "") else httpx.Response(429, text="Please try again later")
+        return handler
+    s = src.Microsoft(_fetcher({"pcsx/search": api(httpx.Response(200, json=search)),
+                                "position_details": api(httpx.Response(200, json=detail)),
+                                "/careers?": httpx.Response(200, text="<html></html>", headers={"set-cookie": "sess=1; Path=/"})}),
+                      pause=0)
     ps = s.list_postings(date(2026, 12, 13))
     assert len(ps) == 1 and ps[0].url.endswith("/careers/job/555")
     p = s.detail(ps[0])
@@ -211,19 +217,66 @@ def test_microsoft_parses_search_and_details():
 
 def test_meta_reads_sitemap_and_jsonld():
     sitemap = ('<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-               '<url><loc>https://www.metacareers.com/jobs/123/</loc><lastmod>2026-12-14</lastmod></url></urlset>')
+               '<url><loc>https://www.metacareers.com/profile/job_details/123/</loc><lastmod>2026-12-14T19:35:09-08:00</lastmod></url></urlset>')
     ld = {"@type": "JobPosting", "title": "Software Engineer, Backend", "datePosted": "2026-12-13",
           "description": "Build things", "qualifications": ["4+ years of experience"],
           "jobLocation": [{"address": {"addressLocality": "Menlo Park", "addressRegion": "CA", "addressCountry": "US"}}]}
     page = f'<html><script type="application/ld+json">{json.dumps(ld)}</script></html>'
     s = src.Meta(_fetcher({"sitemap.xml": httpx.Response(200, text=sitemap),
-                           "/jobs/123": httpx.Response(200, text=page)}), pause=0)
+                           "/job_details/123": httpx.Response(200, text=page)}), pause=0)
     ps = s.list_postings(TODAY)
-    assert ps[0].external_id == "123"
+    assert ps[0].external_id == "123" and ps[0].posted_on is None  # lastmod is the sitemap build time
     p = s.detail(ps[0])
     assert p.title == "Software Engineer, Backend" and p.us and p.locations == ["Menlo Park, CA"]
     assert filters.years_required(p.required) == 4
 
+
+def test_apple_search_sends_format_and_reads_level():
+    seen = {}
+    rows = {"res": {"searchResults": [
+        {"id": "200700596-0836", "positionId": "200700596", "postingTitle": "Software Engineer, Accessibility",
+         "transformedPostingTitle": "software-engineer-accessibility", "postDateInGMT": "2026-12-14T03:29:52.136Z",
+         "locations": [{"name": "Cupertino", "countryName": "United States of America"}], "jobSummary": "Build."}],
+        "totalRecords": 1}}
+
+    def search(req):
+        body = json.loads(req.content)
+        seen["body"] = body
+        # the real API answers 200 with no results when "format" is missing
+        return httpx.Response(200, json=rows if "format" in body and body["page"] == 1 else {"res": {"searchResults": []}})
+    detail = {"res": {"minimumQualifications": "Bachelor's\n3+ years of relevant work experience",
+                      "lowJobTitle": "Software Engineering Systems ICT2", "highJobTitle": "Software Engineering Systems ICT3",
+                      "jobSummary": "Build.", "description": "More."}}
+    s = src.Apple(_fetcher({"CSRFToken": httpx.Response(200, headers={"x-apple-csrf-token": "tok"}),
+                            "api/v1/search": search, "jobDetails/200700596": httpx.Response(200, json=detail)}), pause=0)
+    ps = s.list_postings(TODAY - timedelta(days=1))
+    assert [p.external_id for p in ps] == ["200700596"] and seen["body"]["format"]
+    p = s.detail(ps[0])
+    assert p.meta["level"] == "ICT3" and filters.years_required(p.required) == 3
+
+
+def test_first_meta_run_records_a_baseline_then_reads_new_ids(client, db, sample, fake, llm):
+    _load(client, sample)
+    _agent_finish(fake)
+    _only(db, "meta", min_fit=0)
+    old = [_posting("meta", i, text=sample["job_backend"]) for i in range(1, 4)]
+    rec = prep.run(db, llm, sources={"meta": Stub("meta", old)}, today=TODAY, send_email=False)
+    assert rec.companies["meta"]["baseline"] == 3 and rec.companies["meta"]["new"] == 0
+    rec = prep.run(db, llm, sources={"meta": Stub("meta", old + [_posting("meta", 9, text=sample["job_backend"])])},
+                   today=TODAY, send_email=False)
+    assert rec.companies["meta"]["new"] == 1
+
+
+def test_fit_counts_listed_languages_as_one_and_empty_skill_lists_as_no_gaps():
+    from app.models import Job, Resume
+    from app.services import triage
+    r = Resume(name="backend", skills=["Java", "Python", "PostgreSQL"], years_experience=6)
+    alts = triage.fit_for(Job(must_have=["C#", "C++", "Java"], nice_to_have=[], min_years=3), r)
+    assert alts.score == 100 and alts.gaps == []
+    generic = triage.fit_for(Job(must_have=[], nice_to_have=[], min_years=3), r)
+    assert generic.score == 100
+    missing = triage.fit_for(Job(must_have=["Java", "Kafka", "Redis", "React"], nice_to_have=[], min_years=3), r)
+    assert missing.score < 75 and missing.gaps == ["Kafka", "React", "Redis"]
 
 def test_approve_claim_and_report_for_the_apply_bot(client, db, sample, fake, llm):
     _load(client, sample)

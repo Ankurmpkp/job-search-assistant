@@ -1,7 +1,7 @@
 """apply bot note
 
 Revision ID: 1994ab6fd1fb
-Revises: 3f666e58f8d1
+Revises: a7c1e5d20b44
 Create Date: 2026-12-17 03:32:51.271705
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = '1994ab6fd1fb'
-down_revision: Union[str, Sequence[str], None] = '3f666e58f8d1'
+down_revision: Union[str, Sequence[str], None] = 'a7c1e5d20b44'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

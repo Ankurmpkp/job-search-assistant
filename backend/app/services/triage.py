@@ -146,12 +146,41 @@ def _verdict(score: int) -> str:
     return "strong" if score >= 75 else "possible" if score >= 55 else "stretch"
 
 
+# Programming languages. Postings that list several ("C#, C++, Java, or Perl") almost always mean any one of them.
+LANGUAGES = {"Python", "Java", "Go", "JavaScript", "TypeScript", "C#", "C++", "Kotlin", "Ruby", "PHP", "Rust"}
+
+
+def _coverage(wanted: set[str], have: set[str]) -> float:
+    """Share of the requirements the resume meets. Two or more languages count as one requirement,
+    met by any of them, so "Java, C++ or C#" is not scored as three separate gaps."""
+    langs = wanted & LANGUAGES
+    rest = wanted - LANGUAGES if len(langs) >= 2 else wanted
+    total = len(rest) + (1 if len(langs) >= 2 else 0)
+    met = len(rest & have) + (1 if len(langs) >= 2 and langs & have else 0)
+    return met / total if total else 0.0
+
+
+def _gaps(wanted: set[str], have: set[str]) -> set[str]:
+    missing = wanted - have
+    langs = wanted & LANGUAGES
+    if len(langs) >= 2 and langs & have:
+        missing -= LANGUAGES  # one of the listed languages is enough
+    return missing
+
+
 def fit_for(job: Job, resume: Resume) -> Fit:
     have = set(resume.skills)
     must = set(job.must_have)
     nice = set(job.nice_to_have)
-    must_cov = len(must & have) / len(must) if must else 0.0
-    nice_cov = len(nice & have) / len(nice) if nice else must_cov
+    nice_cov = _coverage(nice, have) if nice else None
+    if must:
+        must_cov = _coverage(must, have)
+    else:
+        # No named skills (big-company postings often ask only for "a programming language"):
+        # nothing to miss, so the score rests on the nice-to-haves and years.
+        must_cov = nice_cov if nice_cov is not None else 1.0
+    if nice_cov is None:
+        nice_cov = must_cov
     years_note = ""
     years_score = 1.0
     if job.min_years:
@@ -159,7 +188,7 @@ def fit_for(job: Job, resume: Resume) -> Fit:
         years_note = f"Asks {job.min_years}+ years; resume shows about {resume.years_experience:g}."
     score = round(100 * (0.70 * must_cov + 0.15 * nice_cov + 0.15 * years_score))
     return Fit(resume=resume.name, score=score, verdict=_verdict(score),
-               matched=sorted(must & have), gaps=sorted(must - have),
+               matched=sorted(must & have), gaps=sorted(_gaps(must, have)),
                nice_matched=sorted(nice & have), years_note=years_note)
 
 
