@@ -150,6 +150,11 @@ def _verdict(score: int) -> str:
 LANGUAGES = {"Python", "Java", "Go", "JavaScript", "TypeScript", "C#", "C++", "Kotlin", "Ruby", "PHP", "Rust"}
 
 
+# Coverage for a posting that names no skills at all: unknown, so a passing score (about 83 with the
+# years met) but below postings whose named skills the resume actually covers.
+NO_SKILLS_COVERAGE = 0.8
+
+
 def _coverage(wanted: set[str], have: set[str]) -> float:
     """Share of the requirements the resume meets. Two or more languages count as one requirement,
     met by any of them, so "Java, C++ or C#" is not scored as three separate gaps."""
@@ -178,7 +183,7 @@ def fit_for(job: Job, resume: Resume) -> Fit:
     else:
         # No named skills (big-company postings often ask only for "a programming language"):
         # nothing to miss, so the score rests on the nice-to-haves and years.
-        must_cov = nice_cov if nice_cov is not None else 1.0
+        must_cov = nice_cov if nice_cov is not None else NO_SKILLS_COVERAGE
     if nice_cov is None:
         nice_cov = must_cov
     years_note = ""

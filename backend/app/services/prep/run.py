@@ -101,6 +101,11 @@ def expire(db: Session, today: date) -> dict[str, int]:
     comps = {c.key: c for c in db.scalars(select(PrepCompany))}
     out: Counter = Counter()
     for it in db.scalars(select(PrepItem).where(PrepItem.status.in_(OPEN))):
+        if it.title and it.title != "Untitled role" and filters.title_reason(Posting(company=it.company, external_id=it.external_id,
+                                                      title=it.title, url=it.url)):
+            it.status = "skipped"  # queued under an older, looser title rule
+            out[it.company] += 1
+            continue
         comp = comps.get(it.company)
         ref = it.queued_on if (comp and comp.expire_from == "queued") or not it.posted_on else it.posted_on
         if ref and (today - ref).days > days:
