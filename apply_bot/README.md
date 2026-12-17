@@ -1,0 +1,43 @@
+# Apply bot
+
+Applies to the roles you **Approve** on the Daily prep page, using a browser on your Mac.
+Nothing is applied to unless you clicked Approve on that role.
+
+## Set up (once)
+
+```bash
+cd apply_bot
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp profile.example.json profile.json        # fill in your details and standard answers
+printf 'APP_URL=https://<your-app>.run.app\nAPI_TOKEN=<your API token>\n' > .env
+python apply_bot.py login                   # sign in to each careers site in the window that opens
+```
+
+`profile.json` and `.env` stay on your Mac (they are git-ignored). Sign-ins live in the bot's own
+Chrome profile under `~/.job-apply-bot/`, so no password is saved by the bot or the app.
+
+## Use
+
+```bash
+python apply_bot.py run --pause-before-submit   # first few times: fills everything, you click Submit
+python apply_bot.py run                         # applies to everything approved
+python apply_bot.py run --watch 15              # keeps checking every 15 minutes
+```
+
+For each approved role it opens the posting, clicks Apply, fills each step from `profile.json`,
+uploads the tailored resume, submits, waits for the confirmation page, and marks the role applied
+(which moves it in the tracker and uses one of that company's slots).
+
+## When it stops
+
+The role shows **NEEDS YOU** on the page with the reason, and the window stays open:
+
+- **A question your profile doesn't answer**: add it under `"answers"` in `profile.json`
+  (a few words of the question → your answer), then click **Retry**. It's reused for every later application.
+- **A CAPTCHA, a "verify you're human" check, or a sign-in page**: finish it in the bot's window,
+  then click **I applied** (or **Retry**). The bot never tries to get past these.
+- **Agreements and certifications** ("I certify…", terms, consent boxes) are always left for you.
+
+Careers sites change their forms; if a site keeps stopping in the same place, send the reason shown on
+the page and the handler can be adjusted.

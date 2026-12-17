@@ -35,6 +35,7 @@ class ItemOut(BaseModel):
     job_id: int | None
     agent_run_id: int | None
     application_id: int | None
+    apply_note: str = ""
     updated_at: datetime
 
 
@@ -73,7 +74,7 @@ def overview(db: Session = Depends(get_db)):
     out = []
     for c in comps:
         items = prep.queue_order(db.scalars(select(PrepItem).where(PrepItem.company == c.key,
-                                                                    PrepItem.status.in_(prep.OPEN))))
+                                                                    PrepItem.status.in_(prep.VISIBLE))))
         out.append({"key": c.key, "name": c.name, "enabled": c.enabled, "app_limit": c.app_limit,
                     "window_days": c.window_days, "per_run": c.per_run, "min_fit": c.min_fit,
                     "slots": prep.slots(db, c, today),
@@ -86,7 +87,7 @@ def overview(db: Session = Depends(get_db)):
 
 @router.get("/history", response_model=list[ItemOut])
 def history(company: str | None = None, limit: int = Query(100, ge=1, le=500), db: Session = Depends(get_db)):
-    q = select(PrepItem).where(PrepItem.status.not_in(prep.OPEN)).order_by(PrepItem.updated_at.desc()).limit(limit)
+    q = select(PrepItem).where(PrepItem.status.not_in(prep.VISIBLE)).order_by(PrepItem.updated_at.desc()).limit(limit)
     if company:
         q = q.where(PrepItem.company == company)
     return list(db.scalars(q))
@@ -110,6 +111,45 @@ def prepare(item_id: int, db: Session = Depends(get_db), llm: LLM = Depends(get_
         return prep.prepare(db, llm, _item(db, item_id))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+
+
+class ReportIn(BaseModel):
+    outcome: str = Field(pattern="^(applied|needs_you|failed)$")
+    note: str = Field("", max_length=2000)
+
+
+@router.post("/items/{item_id}/approve", response_model=ItemOut)
+def approve(item_id: int, db: Session = Depends(get_db), llm: LLM = Depends(get_llm)):
+    """Approve a role for the apply bot (prepares the tailored resume first if needed)."""
+    try:
+        return prep.approve(db, llm, _item(db, item_id))
+    except prep.ApplyError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.post("/items/{item_id}/unapprove", response_model=ItemOut)
+def unapprove(item_id: int, db: Session = Depends(get_db)):
+    try:
+        return prep.unapprove(db, _item(db, item_id))
+    except prep.ApplyError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.post("/apply-queue/claim")
+def claim(limit: int = Query(5, ge=1, le=20), db: Session = Depends(get_db)):
+    """For the apply bot: approved roles to apply to now, with where to download each tailored PDF."""
+    return [{**ItemOut.model_validate(it).model_dump(mode="json"), "company_name": (db.get(PrepCompany, it.company).name
+             if db.get(PrepCompany, it.company) else it.company), "resume_pdf": f"/api/generations/{gid}/pdf"}
+            for it, gid in prep.claim(db, limit)]
+
+
+@router.post("/items/{item_id}/report", response_model=ItemOut)
+def report(item_id: int, body: ReportIn, db: Session = Depends(get_db)):
+    """For the apply bot: applied, needs_you (paused, with what it needs) or failed."""
+    try:
+        return prep.report(db, _item(db, item_id), body.outcome, body.note)
+    except prep.ApplyError as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @router.post("/items/{item_id}/applied", response_model=ItemOut)

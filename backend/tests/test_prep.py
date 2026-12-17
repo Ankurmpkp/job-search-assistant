@@ -223,3 +223,44 @@ def test_meta_reads_sitemap_and_jsonld():
     p = s.detail(ps[0])
     assert p.title == "Software Engineer, Backend" and p.us and p.locations == ["Menlo Park, CA"]
     assert filters.years_required(p.required) == 4
+
+
+def test_approve_claim_and_report_for_the_apply_bot(client, db, sample, fake, llm):
+    _load(client, sample)
+    _agent_finish(fake)
+    _only(db, "meta", min_fit=0, app_limit=1)
+    db.add(PrepSeen(company="meta", external_id="old"))
+    db.commit()
+    ps = [_posting("meta", i, text=sample["job_backend"]) for i in (1, 2)]
+    prep.run(db, llm, sources={"meta": Stub("meta", ps)}, today=TODAY, send_email=False)
+    rows = {i.external_id: i for i in db.query(PrepItem)}
+    new = next(i for i in rows.values() if i.status == "new")
+    hold = next(i for i in rows.values() if i.status == "hold")
+
+    # The stubbed agent never tailors, so give each row a tailored resume the way the review page would.
+    from app.models import Generation, Resume
+    res = db.query(Resume).first()
+    for it in (new, hold):
+        db.add(Generation(job_id=it.job_id, resume_id=res.id, kind="bullets", output={"bullets": []}, warnings=[]))
+    db.commit()
+
+    r = client.post(f"/api/prep/items/{new.id}/approve")
+    assert r.status_code == 200 and r.json()["status"] == "approved"
+    # Meta's single slot is now taken by the approval.
+    r = client.post(f"/api/prep/items/{hold.id}/approve")
+    assert r.status_code == 409 and "slots" in r.json()["detail"]
+
+    batch = client.post("/api/prep/apply-queue/claim").json()
+    assert [b["id"] for b in batch] == [new.id] and batch[0]["resume_pdf"].startswith("/api/generations/")
+    assert client.post("/api/prep/apply-queue/claim").json() == []  # claimed rows aren't handed out twice
+
+    r = client.post(f"/api/prep/items/{new.id}/report", json={"outcome": "needs_you", "note": "CAPTCHA"})
+    assert r.json()["status"] == "needs_you" and r.json()["apply_note"] == "CAPTCHA"
+    assert client.post(f"/api/prep/items/{new.id}/approve").json()["status"] == "approved"
+    client.post("/api/prep/apply-queue/claim")
+    done = client.post(f"/api/prep/items/{new.id}/report", json={"outcome": "applied", "note": "ok"}).json()
+    assert done["status"] == "applied"
+    app = next(a for a in client.get("/api/applications").json() if a["id"] == done["application_id"])
+    assert app["stage"] == "applied"
+    meta = next(c for c in client.get("/api/prep").json()["companies"] if c["key"] == "meta")
+    assert meta["slots"] == {"sent": 1, "limit": 1, "window_days": 90, "open": 0}

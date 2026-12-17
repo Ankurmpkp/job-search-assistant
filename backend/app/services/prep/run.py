@@ -45,16 +45,18 @@ ALIASES = {
     "meta": ("meta", "meta platforms", "facebook"),
 }
 
-OPEN = ("new", "hold", "check")
+OPEN = ("new", "hold", "check")  # waiting for a decision; these expire
+BOT = ("approved", "applying", "needs_you", "failed")  # approved for the apply bot
+VISIBLE = OPEN + BOT
 ACTIVE_STAGES = (Stage.applied.value, Stage.screening.value, Stage.interview.value, Stage.offer.value)
 
 
-STATUS_ORDER = {"new": 0, "check": 1, "hold": 2}
+STATUS_ORDER = {"needs_you": 0, "failed": 1, "applying": 2, "approved": 3, "new": 4, "check": 5, "hold": 6}
 
 
 def queue_order(items) -> list[PrepItem]:
     """NEW first (best fit first), then rows to check by hand, then HOLD."""
-    return sorted(items, key=lambda i: (STATUS_ORDER.get(i.status, 3), -(i.fit or 0), i.id))
+    return sorted(items, key=lambda i: (STATUS_ORDER.get(i.status, 9), -(i.fit or 0), i.id))
 
 
 def today_local() -> date:
@@ -87,7 +89,9 @@ def sent_count(db: Session, comp: PrepCompany, today: date) -> int:
 
 
 def slots(db: Session, comp: PrepCompany, today: date) -> dict:
-    sent = sent_count(db, comp, today)
+    # Approved for the bot counts as used, so approvals can't overshoot the limit.
+    sent = sent_count(db, comp, today) + (db.scalar(
+        select(func.count()).select_from(PrepItem).where(PrepItem.company == comp.key, PrepItem.status.in_(BOT))) or 0)
     open_slots = max(comp.app_limit - sent, 0) if comp.app_limit else None
     return {"sent": sent, "limit": comp.app_limit or None, "window_days": comp.window_days, "open": open_slots}
 
@@ -234,6 +238,83 @@ def prepare(db: Session, llm: LLM, it: PrepItem) -> PrepItem:
     rec = agent_svc.run(db, llm, job_id=it.job_id, allow_cover_letter=False, auto_apply=False)
     it.agent_run_id = rec.id
     it.application_id = rec.application_id or it.application_id
+    db.commit()
+    return it
+
+
+class ApplyError(ValueError):
+    pass
+
+
+def approve(db: Session, llm: LLM, it: PrepItem, today: date | None = None) -> PrepItem:
+    """The candidate approved this role: prepare the tailored resume if needed and hand it to the apply bot."""
+    comp = db.get(PrepCompany, it.company)
+    name = comp.name if comp else it.company.title()
+    if it.status not in OPEN + ("failed", "needs_you"):
+        raise ApplyError(f"this row is already {it.status}")
+    if comp is not None and it.status in OPEN:
+        sl = slots(db, comp, today or today_local())
+        if sl["open"] is not None and sl["open"] <= 0:
+            raise ApplyError(f"no {name} slots left ({sl['sent']} of {sl['limit']})")
+    if resume_generation(db, it) is None:
+        if it.job_id is None:
+            raise ApplyError("this row has no posting text; open it and apply by hand")
+        prepare(db, llm, it)
+        if resume_generation(db, it) is None:
+            raise ApplyError("the agent did not produce a tailored resume; open Review resume and tailor it first")
+    it.status, it.apply_note = "approved", ""
+    db.commit()
+    return it
+
+
+def unapprove(db: Session, it: PrepItem) -> PrepItem:
+    if it.status not in BOT:
+        raise ApplyError(f"this row is {it.status}, not waiting for the apply bot")
+    it.status = "new"
+    db.commit()
+    return it
+
+
+def resume_generation(db: Session, it: PrepItem):
+    """The tailored resume to upload: the run's current bullets (including edits on the review page)."""
+    from app.models import AgentRun, Generation
+
+    run = db.get(AgentRun, it.agent_run_id) if it.agent_run_id else None
+    gid = ((run.generations or {}).get("bullets") if run else None)
+    gen = db.get(Generation, gid) if gid else None
+    if gen is None and it.job_id:
+        gen = db.scalar(select(Generation).where(Generation.job_id == it.job_id, Generation.kind == "bullets")
+                        .order_by(Generation.id.desc()))
+    return gen
+
+
+def claim(db: Session, limit: int = 5) -> list[tuple[PrepItem, int]]:
+    """Approved rows for the apply bot, marked applying. Returns (row, resume generation id)."""
+    out = []
+    for it in queue_order(db.scalars(select(PrepItem).where(PrepItem.status == "approved"))):
+        if len(out) >= limit:
+            break
+        gen = resume_generation(db, it)
+        if gen is None:
+            it.status, it.apply_note = "failed", "no tailored resume to upload"
+            continue
+        it.status = "applying"
+        out.append((it, gen.id))
+    db.commit()
+    return out
+
+
+def report(db: Session, it: PrepItem, outcome: str, note: str = "") -> PrepItem:
+    """What the apply bot did: applied, needs_you (paused for the candidate) or failed."""
+    if it.status not in BOT:
+        raise ApplyError(f"this row is {it.status}, not with the apply bot")
+    if outcome == "applied":
+        it = mark_applied(db, it)
+        it.apply_note = note[:2000]
+    elif outcome in ("needs_you", "failed"):
+        it.status, it.apply_note = outcome, note[:2000]
+    else:
+        raise ApplyError("outcome must be applied, needs_you or failed")
     db.commit()
     return it
 

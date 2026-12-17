@@ -7,3 +7,8 @@ __pycache__/
 node_modules/
 dist/
 .angular/
+
+# apply bot: personal details and settings stay local
+apply_bot/profile.json
+apply_bot/.env
+apply_bot/.venv/

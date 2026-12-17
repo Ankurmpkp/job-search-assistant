@@ -1,0 +1,71 @@
+"""Runs the bot against a small local multi-step application form. Needs Playwright with Chromium."""
+
+import functools
+import glob
+import http.server
+import json
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+pw = pytest.importorskip("playwright.sync_api")
+
+import apply_bot  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def site():
+    h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(HERE / "site"))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+
+
+@pytest.fixture(scope="module")
+def chrome():
+    exe = (glob.glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome") or [None])[0]
+    with pw.sync_playwright() as p:
+        b = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def profile(tmp_path):
+    prof = json.loads((HERE.parent / "profile.example.json").read_text())
+    prof.update(first_name="Ann", last_name="Lee", email="ann@example.com", phone="5550100")
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    return prof, pdf
+
+
+def test_pauses_on_unanswered_required_question(site, chrome, profile):
+    prof, pdf = profile
+    out, note = apply_bot.apply_one(chrome.new_context(), {"url": site + "/job.html"}, pdf, prof, False)
+    assert out == "needs_you" and "sponsorship" in note
+
+
+def test_fills_every_step_and_submits(site, chrome, profile):
+    prof, pdf = profile
+    prof["needs_sponsorship"] = "No"
+    out, _ = apply_bot.apply_one(chrome.new_context(), {"url": site + "/job.html"}, pdf, prof, False)
+    assert out == "applied"
+
+
+def test_pause_before_submit_leaves_submit_to_you(site, chrome, profile):
+    prof, pdf = profile
+    prof["needs_sponsorship"] = "No"
+    out, note = apply_bot.apply_one(chrome.new_context(), {"url": site + "/job.html"}, pdf, prof, True)
+    assert out == "needs_you" and "Submit yourself" in note
+
+
+def test_stops_on_sign_in_page(site, chrome, profile, tmp_path):
+    prof, pdf = profile
+    page = chrome.new_context()
+    out, note = apply_bot.apply_one(page, {"url": site + "/login.html"}, pdf, prof, False)
+    assert out == "needs_you" and "sign in" in note
