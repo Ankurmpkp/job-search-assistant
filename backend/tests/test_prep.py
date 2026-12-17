@@ -303,14 +303,19 @@ def test_approve_claim_and_report_for_the_apply_bot(client, db, sample, fake, ll
     r = client.post(f"/api/prep/items/{hold.id}/approve")
     assert r.status_code == 409 and "slots" in r.json()["detail"]
 
-    batch = client.post("/api/prep/apply-queue/claim").json()
+    assert client.get("/api/prep").json()["bot"]["online"] is False
+    batch = client.post("/api/prep/apply-queue/claim?host=mac").json()
     assert [b["id"] for b in batch] == [new.id] and batch[0]["resume_pdf"].startswith("/api/generations/")
+    assert batch[0]["pause_before_submit"] is True  # the default: the bot leaves Submit to you
+    bot = client.get("/api/prep").json()["bot"]
+    assert bot["online"] is True and bot["host"] == "mac"
     assert client.post("/api/prep/apply-queue/claim").json() == []  # claimed rows aren't handed out twice
 
     r = client.post(f"/api/prep/items/{new.id}/report", json={"outcome": "needs_you", "note": "CAPTCHA"})
     assert r.json()["status"] == "needs_you" and r.json()["apply_note"] == "CAPTCHA"
     assert client.post(f"/api/prep/items/{new.id}/approve").json()["status"] == "approved"
-    client.post("/api/prep/apply-queue/claim")
+    assert client.patch("/api/prep/companies/meta", json={"bot_pause": False}).json()["bot_pause"] is False
+    assert client.post("/api/prep/apply-queue/claim").json()[0]["pause_before_submit"] is False
     done = client.post(f"/api/prep/items/{new.id}/report", json={"outcome": "applied", "note": "ok"}).json()
     assert done["status"] == "applied"
     app = next(a for a in client.get("/api/applications").json() if a["id"] == done["application_id"])

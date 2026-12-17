@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 
+from sqlalchemy import true as sa_true
 from sqlalchemy import JSON, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -24,6 +25,8 @@ class PrepCompany(Base):
     per_run: Mapped[int] = mapped_column(Integer, default=15)  # most NEW rows added per run
     expire_from: Mapped[str] = mapped_column(String(8), default="posted")  # posted | queued
     min_fit: Mapped[int] = mapped_column(Integer, default=75)
+    # The apply bot fills the form and leaves Submit to the candidate.
+    bot_pause: Mapped[bool] = mapped_column(default=True, server_default=sa_true())
 
 
 class PrepItem(Base):
@@ -80,3 +83,14 @@ class PrepRun(Base):
     agent_runs: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     email: Mapped[str] = mapped_column(Text, default="")  # sent | skipped: reason | failed: reason
+
+
+class PrepBot(Base):
+    """The apply bot on the candidate's Mac: when it last asked for work. One row (id 1)."""
+
+    __tablename__ = "prep_bot"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    host: Mapped[str] = mapped_column(String(128), default="")
+    version: Mapped[str] = mapped_column(String(32), default="")

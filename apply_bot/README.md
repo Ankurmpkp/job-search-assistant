@@ -34,10 +34,25 @@ Chrome profile under `~/.job-apply-bot/`, so no password is saved by the bot or 
 
 ## Use
 
+Run it from the website: install the bot as a background service once, then just click **Approve** on the
+Daily prep page.
+
 ```bash
-python apply_bot.py run --pause-before-submit   # first few times: fills everything, you click Submit
-python apply_bot.py run                         # applies to everything approved
-python apply_bot.py run --watch 15              # keeps checking every 15 minutes
+.venv/bin/python apply_bot.py install     # runs now and at every login; log in ~/.job-apply-bot/bot.log
+.venv/bin/python apply_bot.py uninstall   # stop it
+```
+
+The service checks the app every 30 seconds. The page shows whether the bot is running, and each role moves
+from APPROVED to APPLYING to APPLIED or NEEDS YOU. Tick **I click Submit** on a company to have the bot fill
+the form and leave Submit to you in its window (on by default). The bot keeps its Chrome window open between
+roles; while it's open, `login` and a normal Chrome window on the bot profile can't start, so run `uninstall`
+first if you need those, then `install` again.
+
+You can still run it by hand instead of the service:
+
+```bash
+.venv/bin/python apply_bot.py run --pause-before-submit   # fills everything, you click Submit
+.venv/bin/python apply_bot.py run --watch 15              # keeps checking every 15 minutes
 ```
 
 For each approved role it opens the posting, clicks Apply, fills each step from `profile.json`,
