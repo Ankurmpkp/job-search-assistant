@@ -14,6 +14,16 @@ printf 'APP_URL=https://<your-app>.run.app\nAPI_TOKEN=<your API token>\n' > .env
 python apply_bot.py login                   # sign in to each careers site in the window that opens
 ```
 
+If a site's sign-in refuses the bot's window (Google sign-in does: "This browser or app may not be secure"),
+sign in once in a normal Chrome window that uses the bot's profile, then quit it:
+
+```bash
+open -na "Google Chrome" --args --user-data-dir="$HOME/.job-apply-bot/chrome" https://apply.careers.microsoft.com/careers/dashboard
+```
+
+The first time, macOS may ask to let Chrome use "Chrome Safe Storage" in your keychain: allow it, so the bot and
+normal Chrome can share the sign-ins.
+
 `profile.json` and `.env` stay on your Mac (they are git-ignored). Sign-ins live in the bot's own
 Chrome profile under `~/.job-apply-bot/`, so no password is saved by the bot or the app.
 

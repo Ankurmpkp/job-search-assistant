@@ -79,7 +79,10 @@ class App:
 
 def browser(p):
     BROWSER_DIR.mkdir(parents=True, exist_ok=True)
-    kw = dict(user_data_dir=str(BROWSER_DIR), headless=False, viewport=None, accept_downloads=False)
+    # Playwright starts Chrome with a throwaway keychain key on macOS, so sign-in cookies saved by the bot and by
+    # a normal Chrome window (used for Google sign-in) can't read each other and get dropped. Use the real one.
+    kw = dict(user_data_dir=str(BROWSER_DIR), headless=False, viewport=None, accept_downloads=False,
+              ignore_default_args=["--use-mock-keychain", "--password-store=basic"])
     try:
         return p.chromium.launch_persistent_context(channel="chrome", **kw)  # your installed Chrome
     except Exception:
