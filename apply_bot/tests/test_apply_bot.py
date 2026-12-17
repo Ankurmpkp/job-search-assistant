@@ -96,3 +96,5 @@ def test_background_recaptcha_is_ignored_but_a_challenge_stops(site, chrome):
     assert filler.blocker(page) is None
     page.goto(site + "/challenge.html")
     assert filler.blocker(page) == "a CAPTCHA appeared"
+    page.goto(site + "/turnstile.html")  # 65px checkbox inside a nested frame
+    assert filler.blocker(page) == "a CAPTCHA appeared"

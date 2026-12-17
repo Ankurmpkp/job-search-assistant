@@ -132,19 +132,20 @@ def pick_option(answer: str, options: list[str]) -> str | None:
 
 
 def visible_captcha(page) -> bool:
-    """A CAPTCHA the person has to solve: a visible challenge or checkbox frame.
+    """A CAPTCHA the person has to solve: a visible challenge or checkbox frame, at any nesting depth.
 
     Background ("invisible") reCAPTCHA and its corner badge are on many pages and need nothing from anyone,
-    so they don't count; a real challenge opens a large visible frame, which does."""
-    for fr in page.locator("iframe").all():
+    so they don't count. Checkboxes (Cloudflare's is about 65px tall) and challenges do."""
+    for fr in page.frames:
+        url = fr.url or ""
+        if fr is page.main_frame or not CAPTCHA.search(url) or "size=invisible" in url:
+            continue
         try:
-            src = fr.get_attribute("src") or ""
-            if not CAPTCHA.search(src) or "size=invisible" in src:
-                continue
-            box = fr.bounding_box() if fr.is_visible() else None
+            el = fr.frame_element()
+            box = el.bounding_box() if el.is_visible() else None
         except Exception:
             continue
-        if box and box["width"] >= 150 and box["height"] >= 70:
+        if box and box["width"] >= 150 and box["height"] >= 50:
             return True
     return False
 
