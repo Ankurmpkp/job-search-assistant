@@ -141,8 +141,10 @@ def apply_one(ctx, item: dict, resume: Path, profile: dict, pause_before_submit:
               signin_wait: float = 0) -> tuple[str, str]:
     """Returns (outcome, note): applied | needs_you | failed."""
     page = ctx.new_page()
-    page.goto(start_url(item["url"]), wait_until="domcontentloaded", timeout=60000)
+    resp = page.goto(start_url(item["url"]), wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(2500)
+    if filler.job_gone(page, resp.status if resp else None):
+        return "failed", "This job is no longer posted (the page is gone). Click Skip."
     log: list[str] = []
     uploaded = False
     signed_in = False

@@ -56,6 +56,9 @@ NEXT = re.compile(r"^(next|continue|save (and|&) continue|review( application)?|
 SUBMIT = re.compile(r"^(submit( (my )?(application|resume))?|send application|finish|complete application)(:.*)?$", re.I)
 DONE = re.compile(r"(thank you for (applying|your application|your interest)|application (has been |was )?(submitted|received)|"
                   r"we('ve| have) received your application|successfully (submitted|applied))", re.I)
+GONE = re.compile(r"(no job details found|job (is )?no longer (available|posted|open|accepting)|"
+                  r"(this|the) (job|position|role|posting) (has been|was|is) (closed|removed|filled|expired|no longer)|"
+                  r"no longer accepting applications|page (you('re| are) looking for )?(was )?not found)", re.I)
 CAPTCHA = re.compile(r"(recaptcha|hcaptcha|arkoselabs|funcaptcha|challenges\.cloudflare|captcha)", re.I)
 # Hosts whose pages are sign-in steps even without a password box (Amazon's first step only asks for an email or
 # alias and has a "Continue" button the bot would otherwise take for Next).
@@ -318,6 +321,16 @@ def find_button(page, pattern: re.Pattern, roles=("button", "link")):
         if pattern.search(b.get_attribute("value") or ""):
             return b
     return None
+
+
+def job_gone(page, status: int | None) -> bool:
+    """The posting was taken down: a 404/410, or the page says so."""
+    if status in (404, 410):
+        return True
+    try:
+        return bool(GONE.search(page.inner_text("body", timeout=5000)[:5000]))
+    except Exception:
+        return False
 
 
 def find_submit(page):
