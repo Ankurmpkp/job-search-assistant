@@ -69,3 +69,16 @@ def test_stops_on_sign_in_page(site, chrome, profile, tmp_path):
     page = chrome.new_context()
     out, note = apply_bot.apply_one(page, {"url": site + "/login.html"}, pdf, prof, False)
     assert out == "needs_you" and "sign in" in note
+
+
+def test_work_authorization_questions_follow_the_profile():
+    import filler
+    p = {"authorized_to_work_us": "Yes", "needs_sponsorship": "Yes"}
+    assert filler.answer_for("Are you legally authorized to work in the United States?", p) == "Yes"
+    assert filler.answer_for("Will you now or in the future require visa sponsorship?", p) == "Yes"
+    for q in ("Are you authorized to work in the US without sponsorship?",
+              "Can you work in the U.S. without the need for visa sponsorship?",
+              "Are you eligible to work without requiring employer sponsorship now or in the future?"):
+        assert filler.answer_for(q, p) == "No", q
+    assert filler.answer_for("Authorized to work without sponsorship?", {"authorized_to_work_us": "Yes", "needs_sponsorship": "No"}) == "Yes"
+    assert filler.answer_for("Authorized to work without sponsorship?", {"authorized_to_work_us": "Yes"}) is None

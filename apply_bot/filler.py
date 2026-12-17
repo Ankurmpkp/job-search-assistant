@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 
 # Profile key -> label patterns. Order matters: first match wins, so specific before general.
 RULES: list[tuple[str, str]] = [
+    # "Authorized ... without sponsorship" is the opposite of "needs sponsorship"; it must come before both.
+    ("without_sponsorship", r"without (the need for |requiring |needing )?(\w+ )?(visa |employer |employment )?sponsor"),
     ("first_name", r"first name|given name|legal first"),
     ("last_name", r"last name|family name|surname|legal last"),
     ("full_name", r"^(full |legal )?name\b|your name"),
@@ -75,6 +77,12 @@ def answer_for(label: str, profile: dict) -> str | None:
         if re.search(pat, text):
             if key == "full_name":
                 v = f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip()
+            elif key == "without_sponsorship":
+                auth = str(profile.get("authorized_to_work_us", "")).strip().lower()
+                need = str(profile.get("needs_sponsorship", "")).strip().lower()
+                if auth not in ("yes", "no") or need not in ("yes", "no"):
+                    return None  # unknown: pause and ask
+                v = "Yes" if auth == "yes" and need == "no" else "No"
             else:
                 v = str(profile.get(key, "") or "").strip()
             return v or None
