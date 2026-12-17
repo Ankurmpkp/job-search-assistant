@@ -87,3 +87,12 @@ def test_work_authorization_questions_follow_the_profile():
     # A sponsorship question it can't read clearly is left for the person.
     assert filler.answer_for("Sponsorship status", p) is None
     assert filler.answer_for("What type of visa do you hold?", p) is None
+
+
+def test_background_recaptcha_is_ignored_but_a_challenge_stops(site, chrome):
+    import filler
+    page = chrome.new_context().new_page()
+    page.goto(site + "/badge.html")
+    assert filler.blocker(page) is None
+    page.goto(site + "/challenge.html")
+    assert filler.blocker(page) == "a CAPTCHA appeared"

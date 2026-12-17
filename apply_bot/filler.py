@@ -131,12 +131,29 @@ def pick_option(answer: str, options: list[str]) -> str | None:
     return None
 
 
+def visible_captcha(page) -> bool:
+    """A CAPTCHA the person has to solve: a visible challenge or checkbox frame.
+
+    Background ("invisible") reCAPTCHA and its corner badge are on many pages and need nothing from anyone,
+    so they don't count; a real challenge opens a large visible frame, which does."""
+    for fr in page.locator("iframe").all():
+        try:
+            src = fr.get_attribute("src") or ""
+            if not CAPTCHA.search(src) or "size=invisible" in src:
+                continue
+            box = fr.bounding_box() if fr.is_visible() else None
+        except Exception:
+            continue
+        if box and box["width"] >= 150 and box["height"] >= 70:
+            return True
+    return False
+
+
 def blocker(page) -> str | None:
     """A sign-in page, CAPTCHA or human check the bot must not try to pass. None if clear."""
     try:
-        for f in page.frames:
-            if CAPTCHA.search(f.url or ""):
-                return "a CAPTCHA appeared"
+        if visible_captcha(page):
+            return "a CAPTCHA appeared"
         body = page.inner_text("body", timeout=5000)[:20000]
     except Exception:
         return None
