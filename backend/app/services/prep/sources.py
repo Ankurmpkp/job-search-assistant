@@ -19,7 +19,15 @@ from xml.etree import ElementTree
 
 from app.services.job_fetch import Fetcher, FetchError, _from_jsonld, html_to_text
 
-BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+# What a browser sends when it opens a page. Meta answers HTTP 400 to requests that look scripted.
+PAGE_HEADERS = {
+    "User-Agent": BROWSER_UA,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none", "Sec-Fetch-User": "?1",
+    "Upgrade-Insecure-Requests": "1",
+}
 
 
 @dataclass
@@ -276,7 +284,7 @@ class Meta(Source):
     SITEMAP = "https://www.metacareers.com/jobs/sitemap.xml"
 
     def list_postings(self, since: date) -> list[Posting]:
-        r = self.f.request("GET", self.SITEMAP, headers={"User-Agent": BROWSER_UA})
+        r = self.f.request("GET", self.SITEMAP, headers=PAGE_HEADERS)
         try:
             root = ElementTree.fromstring(r.content)
         except ElementTree.ParseError as e:
@@ -297,7 +305,7 @@ class Meta(Source):
     def detail(self, p: Posting) -> Posting:
         if self.pause:
             time.sleep(self.pause)
-        r = self.f.request("GET", p.url, headers={"User-Agent": BROWSER_UA})
+        r = self.f.request("GET", p.url, headers=PAGE_HEADERS)
         jp = _from_jsonld(r.text)
         if not jp:
             raise FetchError("no job data on the page")

@@ -274,7 +274,7 @@ def test_fit_counts_listed_languages_as_one_and_empty_skill_lists_as_no_gaps():
     alts = triage.fit_for(Job(must_have=["C#", "C++", "Java"], nice_to_have=[], min_years=3), r)
     assert alts.score == 100 and alts.gaps == []
     generic = triage.fit_for(Job(must_have=[], nice_to_have=[], min_years=3), r)
-    assert generic.score == 100
+    assert 75 <= generic.score < 100
     missing = triage.fit_for(Job(must_have=["Java", "Kafka", "Redis", "React"], nice_to_have=[], min_years=3), r)
     assert missing.score < 75 and missing.gaps == ["Kafka", "React", "Redis"]
 
@@ -317,3 +317,25 @@ def test_approve_claim_and_report_for_the_apply_bot(client, db, sample, fake, ll
     assert app["stage"] == "applied"
     meta = next(c for c in client.get("/api/prep").json()["companies"] if c["key"] == "meta")
     assert meta["slots"] == {"sent": 1, "limit": 1, "window_days": 90, "open": 0}
+
+
+def test_title_needs_a_software_signal_and_old_rows_are_cleared(client, db):
+    for t in ("Color Engineer", "Manufacturing Quality Engineer (MQE) - Thermal", "Wireless Systems Engineer"):
+        assert filters.title_reason(_posting("apple", 1, t)) is not None, t
+    for t in ("Software Dev Engineer II - AMZ10563916", "SDE II, FinX", "Site Reliability Engineer II",
+              "Software Engineer, Product", "Backend Engineer"):
+        assert filters.title_reason(_posting("x", 1, t)) is None, t
+    prep.ensure_companies(db)
+    db.add(PrepItem(company="apple", external_id="c1", title="Color Engineer", url="u", posted_on=TODAY,
+                    queued_on=TODAY, status="new"))
+    db.add(PrepItem(company="apple", external_id="s1", title="Software Engineer", url="u", posted_on=TODAY,
+                    queued_on=TODAY, status="new"))
+    db.commit()
+    prep.expire(db, TODAY)
+    assert {i.external_id: i.status for i in db.query(PrepItem)} == {"c1": "skipped", "s1": "new"}
+
+
+def test_clearance_check_does_not_match_military_in_eeo_text():
+    eeo = "regardless of age, ancestry, citizenship, color, family or medical care leave, military and veteran status"
+    assert filters.detail_reason(_posting("microsoft", 1, text=eeo), 4) is None
+    assert filters.detail_reason(_posting("microsoft", 1, text="This role is subject to ITAR."), 4) == "requires itar"

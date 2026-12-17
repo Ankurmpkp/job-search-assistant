@@ -13,12 +13,16 @@ TITLE_DROP = re.compile(
     r"firmware|embedded|hardware|hw\b|silicon|asic|fpga|kernel|driver|rf\b|bmc|swift|objective-c|ios|macos|"
     r"sap\b|hana|clearance|top secret|ts/sci|ctj|sales|recruit|account|technician|analyst|"
     r"mechanical|electrical|physical design|verification|validation engineer|test engineer|sdet)\b", re.I)
-TITLE_KEEP = re.compile(r"\b(engineer|developer|sde|swe|programmer)\b", re.I)
+# A software role says so in its title. "Engineer" alone also matches manufacturing, packaging and
+# hardware roles, which Apple's keyword search returns for "software engineer".
+TITLE_KEEP = re.compile(
+    r"\b(software|sde|swe|developer|programmer|full[- ]?stack|back[- ]?end|front[- ]?end|site reliability|sre|"
+    r"devops|web engineer|platform engineer|cloud engineer|infrastructure engineer)\b", re.I)
 
 CLEARANCE = re.compile(
     r"(security clearance|clearance is required|active (secret|ts)|top secret|ts/sci|polygraph|"
-    r"u\.?s\.? citizen(ship)? (is )?required|must be a u\.?s\.? citizen|itar|export control|"
-    r"\bear\b.{0,40}(restrict|requir)|us person)", re.I)
+    r"u\.?s\.? citizen(ship)? (is )?required|must be a u\.?s\.? citizen|\bitar\b|export control|"
+    r"\bear\b.{0,40}(restrict|requir)|\bu\.?s\.? persons?\b)", re.I)  # \b: "itar" is inside "military"
 
 HARD_SKILL = re.compile(r"(swift|objective-c|verilog|vhdl|firmware|device driver|kernel development)", re.I)
 

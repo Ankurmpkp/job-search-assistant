@@ -12,3 +12,4 @@ dist/
 apply_bot/profile.json
 apply_bot/.env
 apply_bot/.venv/
+*.egg-info/
