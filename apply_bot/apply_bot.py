@@ -168,7 +168,7 @@ def apply_one(ctx, item: dict, resume: Path, profile: dict, pause_before_submit:
             qs = "; ".join(dict.fromkeys(m.split("\n")[0][:120] for m in step.missing))
             return "needs_you", (f"Paused on questions the profile doesn't answer: {qs}. Add answers to profile.json "
                                  "(under \"answers\") and click Approve again, or finish it in the bot's window.")
-        submit = filler.find_button(page, filler.SUBMIT)
+        submit = filler.find_submit(page)
         if submit is not None:
             if pause_before_submit:
                 return "needs_you", "Filled and ready. Check the form in the bot's window and click Submit yourself."
@@ -178,7 +178,8 @@ def apply_one(ctx, item: dict, resume: Path, profile: dict, pause_before_submit:
                 return "applied", "Submitted by the apply bot."
             log.append("clicked submit")
             continue
-        nxt = filler.find_button(page, filler.NEXT) or filler.find_button(page, filler.START)
+        nxt = (filler.find_button(page, filler.NEXT) or filler.find_button(page, filler.START)
+               or filler.find_start_link(page))
         if nxt is None:
             return "needs_you", "Paused: couldn't find the next button on this page. Finish it in the bot's window."
         nxt.click()
